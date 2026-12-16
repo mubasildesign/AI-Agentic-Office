@@ -14,10 +14,9 @@ import { compatibility } from "@/lib/exporter";
 import { agentSchema, teamSchema } from "@/lib/schema";
 import { departmentNames } from "@/lib/seed";
 import { departmentZones, freeDeskIn } from "@/lib/office-layout";
-import { missionAction } from "@/lib/runner-client";
 import type { AgentAppearance, AgentSpec, HostTarget, MissionSpec, TeamSpec } from "@/lib/studio-types";
 
-interface InspectorProps { token: string; paired: boolean; onRunMission: (mission: MissionSpec) => void }
+interface InspectorProps { onRunMission: (mission: MissionSpec) => void }
 
 export function Inspector(props: InspectorProps) {
   const { state, dispatch } = useStudio();
@@ -363,7 +362,7 @@ function TeamEditor({ team }: { team: TeamSpec }) {
 
 /* ---------- Mission inspector ---------- */
 
-function MissionInspector({ mission, token, onRunMission }: { mission: MissionSpec } & InspectorProps) {
+function MissionInspector({ mission, onRunMission }: { mission: MissionSpec } & InspectorProps) {
   const { state, dispatch } = useStudio();
   const [error, setError] = useState("");
   const traces = state.traces.filter((event) => event.missionId === mission.id);
@@ -371,9 +370,9 @@ function MissionInspector({ mission, token, onRunMission }: { mission: MissionSp
   const pendingApproval = [...traces].reverse().find((event) => event.type === "approval.required");
   const owner = mission.assigneeType === "team" ? state.company.teams.find((team) => team.id === mission.assigneeId)?.name : state.company.agents.find((agent) => agent.id === mission.assigneeId)?.title;
 
-  async function act(action: "approve" | "reject" | "cancel") {
-    try { await missionAction(mission.id, action, token, pendingApproval?.payload?.approvalId ? { approvalId: pendingApproval.payload.approvalId } : {}); setError(""); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Action failed"); }
+  function act(action: "approve" | "reject" | "cancel") {
+    dispatch({ type: "mission.status", id: mission.id, status: action === "approve" ? "running" : "cancelled" });
+    setError("");
   }
 
   return (

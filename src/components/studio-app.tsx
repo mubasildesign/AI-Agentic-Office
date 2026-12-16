@@ -17,7 +17,6 @@ import { useAvatarGaze } from "./use-avatar-gaze";
 import { StudioProvider, useStudio, type Section } from "@/lib/studio-store";
 import { compatibility, exportPackage, importPackage, type PackScope } from "@/lib/exporter";
 import { listCompanies, switchCompany } from "@/lib/db";
-import { getRunnerHealth, pairRunner, runnerToken, setRunnerToken, startMission, subscribeToRunner, type RunnerHealth } from "@/lib/runner-client";
 import { loadKeys } from "@/lib/provider-keys";
 import { blankAgent } from "@/lib/seed";
 import { freeDeskIn } from "@/lib/office-layout";
@@ -42,35 +41,9 @@ function StudioRoot() {
   return <StudioShell />;
 }
 
-function useRunner() {
-  const { dispatch } = useStudio();
-  const [runner, setRunner] = useState<RunnerHealth | null>(null);
-  const [token, setToken] = useState(() => runnerToken());
-  const [socketOpen, setSocketOpen] = useState(false);
-  useEffect(() => {
-    const check = () => getRunnerHealth(token).then((health) => { setRunner(health); if (token && !health.paired) { setRunnerToken(""); setToken(""); } }).catch(() => setRunner(null));
-    check();
-    const timer = window.setInterval(check, 5000);
-    return () => window.clearInterval(timer);
-  }, [token]);
-  useEffect(() => {
-    if (!token || !runner) return;
-    return subscribeToRunner(token, (event) => dispatch({ type: "trace.add", event }), setSocketOpen);
-  }, [token, Boolean(runner), dispatch]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pair = useCallback(async (code: string) => {
-    const next = await pairRunner(code);
-    setRunnerToken(next);
-    setToken(next);
-    setRunner(await getRunnerHealth(next));
-  }, []);
-  return { runner, token, paired: Boolean(runner && token && runner.paired), socketOpen, pair };
-}
-
 function StudioShell() {
   const { state, dispatch } = useStudio();
-  const { runner, token, paired, pair } = useRunner();
   const [missionOpen, setMissionOpen] = useState(false);
-  const [runnerOpen, setRunnerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("ai-office-nav") === "collapsed");
@@ -97,7 +70,6 @@ function StudioShell() {
   const runMission = useCallback(async (mission: MissionSpec) => {
     dispatch({ type: "mission.status", id: mission.id, status: "queued" });
     try {
-      if (paired) { await startMission(state.company, mission, token); return; }
       const response = await fetch("/api/missions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: state.company, mission, keys: loadKeys() }) });
       const body = await response.json().catch(() => ({}));
       const events = (body.events ?? []) as TraceEvent[];
@@ -112,7 +84,7 @@ function StudioShell() {
       dispatch({ type: "mission.status", id: mission.id, status: "failed" });
       dispatch({ type: "notice", notice: reason instanceof Error ? reason.message : "Mission could not start" });
     }
-  }, [paired, dispatch, state.company, token]);
+  }, [dispatch, state.company]);
 
   const addAgent = useCallback(() => {
     const department = "operations";
@@ -134,7 +106,6 @@ function StudioShell() {
     { id: "new-agent", label: "New agent", group: "Create", run: addAgent },
     { id: "import", label: "Import .agentpack", group: "Create", run: () => importRef.current?.click() },
     ...(["agentpack", "codex", "claude", "docker"] as HostTarget[]).map((target) => ({ id: `export-${target}`, label: `Export company: ${targetName[target]}`, group: "Export", run: () => void exportPackage(state.company, target) })),
-    { id: "runner", label: "Connect local runner", group: "Runtime", run: () => setRunnerOpen(true) },
   ], [addAgent, state.company]);
 
   const issues = useMemo(() => validateCompany(state.company), [state.company]);
@@ -148,7 +119,6 @@ function StudioShell() {
         <div className="top-actions">
           <button className="icon-button" title="Undo (⌘Z)" aria-label="Undo" disabled={!state.past.length} onClick={() => dispatch({ type: "undo" })}><ArrowUUpLeft /></button>
           <button className="icon-button" title="Redo (⇧⌘Z)" aria-label="Redo" disabled={!state.future.length} onClick={() => dispatch({ type: "redo" })}><ArrowUUpRight /></button>
-          <button className={`runner-button ${paired ? "online" : runner ? "found" : ""}`} onClick={() => setRunnerOpen(true)}><i /><span>{paired ? "Runner live" : runner ? "Pair runner" : "Runner offline"}</span></button>
           <ExportMenu />
         </div>
       </header>
@@ -190,7 +160,7 @@ function StudioShell() {
         <main className="studio-main">
           <div className="work-area" id="workspace">
             {state.view === "office"
-              ? <OfficeView runnerOnline={Boolean(runner)} paired={paired} onOpenRunner={() => setRunnerOpen(true)} onNewMission={() => setMissionOpen(true)} onRunMission={runMission} />
+              ? <OfficeView onNewMission={() => setMissionOpen(true)} onRunMission={runMission} />
               : state.section === "tools" ? <ToolsView />
                 : state.section === "deployments" ? <DeploymentsView />
                   : state.section === "activity" ? <ActivityView />
@@ -198,10 +168,9 @@ function StudioShell() {
                     : <OperationsView onNewMission={() => setMissionOpen(true)} onAddAgent={addAgent} onRunMission={runMission} />}
           </div>
         </main>
-        <Inspector token={token} paired={paired} onRunMission={runMission} />
+        <Inspector onRunMission={runMission} />
       </div>
       {drawer && <button className="drawer-scrim" aria-label="Close navigation" onClick={() => setDrawer(false)} />}
-      <RunnerDialog open={runnerOpen} onOpenChange={setRunnerOpen} runner={runner} paired={paired} onPair={pair} />
       <MissionDialog key={missionOpen ? "open" : "closed"} open={missionOpen} onOpenChange={setMissionOpen} onRun={runMission} />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} extra={paletteCommands} />
       <input ref={importRef} type="file" accept=".zip,.agentpack" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ""; }} />
@@ -267,34 +236,6 @@ function ExportMenu() {
 
 function PackageIcon({ target }: { target: HostTarget }) { return target === "docker" ? <Cube /> : target === "agentpack" ? <Graph /> : <Robot />; }
 
-function RunnerDialog({ open, onOpenChange, runner, paired, onPair }: { open: boolean; onOpenChange: (open: boolean) => void; runner: RunnerHealth | null; paired: boolean; onPair: (code: string) => Promise<void> }) {
-  const [code, setCode] = useState("");
-  const [error, setError] = useState("");
-  async function submit() { try { await onPair(code.trim()); setError(""); setCode(""); } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not pair"); } }
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog-card" aria-describedby={undefined}>
-          <header className="dialog-head"><Dialog.Title>Local runner</Dialog.Title><Dialog.Close className="icon-button ghost" aria-label="Close"><X /></Dialog.Close></header>
-          <dl className="status-list">
-            <div><dt>Status</dt><dd>{runner ? <Tag tone={paired ? "success" : "warning"}>{paired ? "Paired" : "Found, not paired"}</Tag> : <Tag tone="critical">Not detected</Tag>}</dd></div>
-            {runner && <><div><dt>Gemini</dt><dd><Tag tone={runner.providers.gemini ? "success" : "neutral"}>{runner.providers.gemini ? "Ready" : "No key"}</Tag></dd></div><div><dt>OpenAI</dt><dd><Tag tone={runner.providers.openai ? "success" : "neutral"}>{runner.providers.openai ? "Ready" : "No key"}</Tag></dd></div><div><dt>Anthropic</dt><dd><Tag tone={runner.providers.anthropic ? "success" : "neutral"}>{runner.providers.anthropic ? "Ready" : "No key"}</Tag></dd></div></>}
-          </dl>
-          {!runner && <pre className="command-line">GEMINI_API_KEY=… npm run runner</pre>}
-          {runner && !paired && (
-            <>
-              <label>Pairing code<input autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} onKeyDown={(event) => { if (event.key === "Enter" && code.length === 6) void submit(); }} placeholder="6 digits from the runner terminal" /></label>
-              {error && <p className="form-error">{error}</p>}
-              <button className="button primary full" disabled={code.length !== 6} onClick={submit}>Pair this browser</button>
-            </>
-          )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
 function MissionDialog({ open, onOpenChange, onRun }: { open: boolean; onOpenChange: (open: boolean) => void; onRun: (mission: MissionSpec) => void }) {
   const { state, dispatch } = useStudio();
   const [title, setTitle] = useState("");
@@ -353,7 +294,7 @@ function ActivityView() {
       <PageHeader title="Activity" />
       <div className="dashboard-grid">
         <article className="panel">
-          <header><h2>Runner events</h2></header>
+          <header><h2>Mission events</h2></header>
           {events.length === 0 ? <p className="panel-empty">No events yet</p> : (
             <ol className="trace-list activity-trace">
               {events.map((event) => {

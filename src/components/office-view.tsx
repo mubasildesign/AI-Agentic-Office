@@ -23,14 +23,11 @@ function signPosition(zone: (typeof zones)[number]): React.CSSProperties {
 }
 
 interface OfficeProps {
-  runnerOnline: boolean;
-  paired: boolean;
-  onOpenRunner: () => void;
   onNewMission: () => void;
   onRunMission: (mission: MissionSpec) => void;
 }
 
-export function OfficeView({ runnerOnline, paired, onOpenRunner, onNewMission, onRunMission }: OfficeProps) {
+export function OfficeView({ onNewMission, onRunMission }: OfficeProps) {
   const { state, dispatch } = useStudio();
   const { company, meeting, selection, traces } = state;
   const hostRef = useRef<HTMLDivElement>(null);
@@ -84,9 +81,9 @@ export function OfficeView({ runnerOnline, paired, onOpenRunner, onNewMission, o
       state: playbackStates ? playbackStates[agent.id] ?? "idle" : agent.state,
       missionStatus: missionByAgent.get(agent.id),
     }));
-    engine.sync({ agents, meeting, selectedId: selectedAgent?.id ?? null, runnerOnline: runnerOnline && paired });
+    engine.sync({ agents, meeting, selectedId: selectedAgent?.id ?? null, runnerOnline: false });
     actorEls.current.forEach((element, id) => engine.bindOverlay(id, element));
-  }, [ready, company.agents, meeting, selectedAgent?.id, runnerOnline, paired, playbackStates, missionByAgent]);
+  }, [ready, company.agents, meeting, selectedAgent?.id, playbackStates, missionByAgent]);
 
   // Live trace effects stream straight from runner events.
   const seenTraces = useRef(traces.length);
@@ -208,14 +205,12 @@ export function OfficeView({ runnerOnline, paired, onOpenRunner, onNewMission, o
 
   const tracedMissions = useMemo(() => company.missions.filter((mission) => traces.some((event) => event.missionId === mission.id)), [company.missions, traces]);
   const counts = useMemo(() => Object.fromEntries(departmentZones.map((dept) => [dept, company.agents.filter((agent) => agent.department === dept).length])), [company.agents]);
-  const live = runnerOnline && paired;
-
   return (
     <section className="office-workspace" aria-label="Interactive office floor">
       <div className="office-toolbar">
         <div className="office-title">
           <h1>Office</h1>
-          <span className={`tag with-dot ${live ? "tone-success" : "tone-neutral"}`}>{live ? "Live" : "Saved"}</span>
+          <span className="tag with-dot tone-neutral">Saved</span>
         </div>
         <div className="office-controls">
           <div className="office-legend" aria-label="Agent states">
@@ -264,9 +259,6 @@ export function OfficeView({ runnerOnline, paired, onOpenRunner, onNewMission, o
               );
             })}
           </div>
-          <button className={`runner-banner ${live ? "live" : runnerOnline ? "found" : ""}`} onClick={onOpenRunner}>
-            <i />{live ? "Runner live" : runnerOnline ? "Runner found" : "Runner offline"}
-          </button>
           {dropHint && <div className="drop-hint"><ArrowsOutCardinal /> {dropHint}</div>}
           {playback && <div className="playback-banner"><Play /> Replaying recorded trace · step {playback.index + 1} of {missionTraces.length}</div>}
           {company.agents.length === 0 && <div className="office-empty"><b>No one works here yet</b><span>Add agents from the Agents page or the command palette.</span></div>}
@@ -289,7 +281,7 @@ export function OfficeView({ runnerOnline, paired, onOpenRunner, onNewMission, o
       </div>
 
       <div className="office-panels">
-        <MissionTray onNewMission={onNewMission} onRunMission={onRunMission} live={live} setAnnouncement={setAnnouncement} />
+        <MissionTray onNewMission={onNewMission} onRunMission={onRunMission} setAnnouncement={setAnnouncement} />
         <TeamRoom setAnnouncement={setAnnouncement} />
         <section className="panel office-panel playback-panel" aria-label="Trace playback">
           <header><div><h2>Trace playback</h2></div></header>
@@ -318,7 +310,7 @@ export function OfficeView({ runnerOnline, paired, onOpenRunner, onNewMission, o
   );
 }
 
-function MissionTray({ onNewMission, onRunMission, live, setAnnouncement }: { onNewMission: () => void; onRunMission: (mission: MissionSpec) => void; live: boolean; setAnnouncement: (value: string) => void }) {
+function MissionTray({ onNewMission, onRunMission, setAnnouncement }: { onNewMission: () => void; onRunMission: (mission: MissionSpec) => void; setAnnouncement: (value: string) => void }) {
   const { state, dispatch } = useStudio();
   const { company } = state;
   const [ghost, setGhost] = useState<{ title: string; x: number; y: number; target?: string } | null>(null);
@@ -387,7 +379,7 @@ function MissionTray({ onNewMission, onRunMission, live, setAnnouncement }: { on
                 </label>
                 <small>{mission.status} · {assigneeName(mission)}</small>
               </div>
-              {(mission.status === "draft" || mission.status === "failed") && <button className="icon-button" aria-label={`Run ${mission.title}`} title={live ? "Run in local runner" : "Pair the runner to run"} onClick={() => onRunMission(mission)}><Play /></button>}
+              {(mission.status === "draft" || mission.status === "failed") && <button className="icon-button" aria-label={`Run ${mission.title}`} title="Run mission" onClick={() => onRunMission(mission)}><Play /></button>}
             </li>
           ))}
         </ul>
