@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "dev": "concurrently -n studio,runner -c blue,magenta \"next dev\" \"tsx watch runner/index.ts\"",
+    "dev": "next dev",
     "dev:web": "next dev",
     "dev:runner": "tsx watch runner/index.ts",
     "runner": "tsx runner/index.ts",

@@ -18,7 +18,7 @@ Company data stays in the browser (IndexedDB). A refresh keeps the company on th
 
 ## Run a mission on the demo
 
-The hosted path is one model call. The lead writes the deliverable and folds in up to four teammates. The local runner, below, is the multi-step path.
+A mission is one model call. The lead writes the deliverable and folds in up to four teammates.
 
 The default model is `gemini-3.5-flash`. If that model is missing for the key, the app asks the provider which models the key can call and tries the next ones. A rejected key or a quota error stops there.
 
@@ -48,11 +48,7 @@ npm install
 npm run dev
 ```
 
-The web app opens at `http://localhost:3000`. The same command starts the local runner on port `4317`. The runner prints a six-digit code. Choose **Pair runner** in the top bar and enter it. Pairing is optional. Without it, **Start mission** uses the hosted one-call path.
-
-```bash
-GEMINI_API_KEY=your-key npm run runner
-```
+The web app opens at `http://localhost:3000`. **Start mission** runs in the app. It does not need a separate process.
 
 ## What an export is
 
@@ -71,9 +67,8 @@ Each export says what carries over, what changes, and what is dropped. Tool acce
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Web app and local runner |
+| `npm run dev` | Web app |
 | `npm run dev:web` | Web app only |
-| `npm run runner` | Local runner only |
 | `npm run validate` | TypeScript check |
 | `npm test` | Studio logic tests |
 | `npm run lint` | ESLint |
@@ -85,6 +80,6 @@ Each export says what carries over, what changes, and what is dropped. Tool acce
 - `src/components/`: studio screens, the agent editor, and the office view
 - `src/components/office/`: PixiJS office
 - `src/lib/`: company model, seed company, skills, export, and model calls
-- `runner/`: local multi-step runner
+- `runner/`: source included when you export “Your own runner”
 - `tests/`: studio logic tests
 - `catalog/`, `schemas/`, `scripts/`, `generated/`: an earlier static marketplace of role packages. The studio does not depend on them.
