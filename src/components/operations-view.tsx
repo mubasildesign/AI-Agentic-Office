@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { ArrowRight, Buildings, CheckCircle, MagnifyingGlass, Play, Plus, Users, WarningCircle } from "@phosphor-icons/react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { AgentAvatar } from "./agent-avatar";
 import { Kpi, PageHeader, Tag, TabBar, ViewSwitch, missionTone, stateName, stateTone, type ViewMode } from "./ui";
 import { useStudio } from "@/lib/studio-store";
@@ -156,33 +157,97 @@ function AgentsTable({ onAddAgent }: { onAddAgent: () => void }) {
 function Teams() {
   const { state, dispatch } = useStudio();
   const { company } = state;
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [purpose, setPurpose] = useState("");
+  const [leadId, setLeadId] = useState("");
+  const [memberIds, setMemberIds] = useState<string[]>([]);
+  const lead = company.agents.find((agent) => agent.id === leadId) ?? company.agents[0];
+  const specialists = company.agents.filter((agent) => agent.id !== lead?.id);
+
+  function begin() {
+    const first = company.agents.find((agent) => agent.id === "ceo") ?? company.agents[0];
+    setName("");
+    setPurpose("");
+    setLeadId(first?.id ?? "");
+    setMemberIds([]);
+    setOpen(true);
+  }
+
+  function toggleMember(id: string) {
+    setMemberIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
   function create() {
-    const lead = company.agents.find((agent) => agent.id === "ceo") ?? company.agents[0];
-    if (!lead) return;
+    if (!lead || !name.trim() || memberIds.length === 0) return;
     let index = company.teams.length + 1;
     while (company.teams.some((team) => team.id === `team-${index}`)) index += 1;
-    dispatch({ type: "team.add", team: newTeam({ id: `team-${index}`, name: `${lead.title}-led team`, leadAgentId: lead.id, memberAgentIds: [] }) });
+    const members = memberIds.filter((id) => id !== lead.id);
+    const titles = members.map((id) => company.agents.find((agent) => agent.id === id)?.title).filter((title): title is string => Boolean(title));
+    const description = purpose.trim() || `${titles.join(", ")} with the ${lead.title}.`;
+    dispatch({ type: "team.add", team: newTeam({ id: `team-${index}`, name: name.trim(), leadAgentId: lead.id, memberAgentIds: members, description }) });
+    setOpen(false);
   }
+
   return (
     <section className="operations-page">
-      <PageHeader title="Teams"><button className="button primary" disabled={!company.agents.length} onClick={create}><Plus /> New team</button></PageHeader>
+      <PageHeader title="Teams" count={company.teams.length}><button className="button primary" disabled={!company.agents.length} onClick={begin}><Plus /> New team</button></PageHeader>
       <div className="team-grid">
         {company.teams.map((team) => {
-          const lead = company.agents.find((agent) => agent.id === team.leadAgentId);
+          const supervisor = company.agents.find((agent) => agent.id === team.leadAgentId);
           return (
             <button className={`team-card ${state.selection?.id === team.id ? "selected" : ""}`} key={team.id} onClick={() => dispatch({ type: "select", selection: { kind: "team", id: team.id } })}>
               <div className="team-topology">
-                {lead && <span className="lead-node"><AgentAvatar appearance={lead.appearance} size={44} /><em>{lead.title}</em></span>}
+                {supervisor && <span className="lead-node"><AgentAvatar appearance={supervisor.appearance} size={44} state={supervisor.state} /><em>{supervisor.title}</em></span>}
                 <i />
-                <div>{team.memberAgentIds.slice(0, 8).map((id) => { const member = company.agents.find((agent) => agent.id === id); return member ? <AgentAvatar key={id} appearance={member.appearance} size={28} title={member.title} /> : null; })}{team.memberAgentIds.length > 8 && <em>+{team.memberAgentIds.length - 8}</em>}</div>
+                <div>
+                  {team.memberAgentIds.slice(0, 8).map((id) => { const member = company.agents.find((agent) => agent.id === id); return member ? <AgentAvatar key={id} appearance={member.appearance} size={28} state={member.state} title={member.title} /> : null; })}
+                  {team.memberAgentIds.length > 8 && <em>+{team.memberAgentIds.length - 8}</em>}
+                  {team.memberAgentIds.length === 0 && <em>No specialists</em>}
+                </div>
               </div>
               <h2>{team.name}</h2>
-              <footer><Tag tone="neutral" dot={false}>{team.memberAgentIds.length + 1} agents</Tag><Tag tone="neutral" dot={false}>{Math.round(team.budget.maxTokens / 1000)}k tokens</Tag></footer>
+              <p className="team-purpose">{team.description}</p>
+              <footer><Tag tone="neutral" dot={false}>{team.memberAgentIds.length + 1} agents</Tag><Tag tone="neutral" dot={false}>{supervisor?.title ?? "No supervisor"}</Tag></footer>
             </button>
           );
         })}
-        {company.teams.length === 0 && <div className="empty-state"><Users /><h2>No teams yet</h2><button className="button primary" disabled={!company.agents.length} onClick={create}>Create a team</button></div>}
+        {company.teams.length === 0 && <div className="empty-state"><Users /><h2>No teams yet</h2><button className="button primary" disabled={!company.agents.length} onClick={begin}>Create a team</button></div>}
       </div>
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="dialog-overlay" />
+          <Dialog.Content className="dialog-card" aria-describedby={undefined}>
+            <div className="dialog-head">
+              <Dialog.Title asChild><h2>New team</h2></Dialog.Title>
+              <span>Supervisor plus specialists</span>
+            </div>
+            <label>Team name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Launch pod" /></label>
+            <label>Purpose<input value={purpose} onChange={(event) => setPurpose(event.target.value)} placeholder="What this team is for" /></label>
+            <label>Supervisor
+              <select aria-label="Supervisor" value={lead?.id ?? ""} onChange={(event) => { setLeadId(event.target.value); setMemberIds((current) => current.filter((id) => id !== event.target.value)); }}>
+                {company.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.title} · {agent.name}</option>)}
+              </select>
+            </label>
+            <div className="assign-field">
+              <span>Specialists</span>
+              <div className="assignee-list team-pick">
+                {specialists.map((agent) => (
+                  <label key={agent.id}>
+                    <input type="checkbox" checked={memberIds.includes(agent.id)} onChange={() => toggleMember(agent.id)} />
+                    <AgentAvatar appearance={agent.appearance} size={22} state={agent.state} />
+                    {agent.title}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="dialog-actions">
+              <button className="button" type="button" onClick={() => setOpen(false)}>Cancel</button>
+              <button className="button primary" type="button" disabled={!name.trim() || memberIds.length === 0} onClick={create}>Create team</button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </section>
   );
 }
