@@ -481,19 +481,29 @@ export function ChatView() {
           )}
           {messages.map((message) => {
             const speaker = message.agentId ? agents.find((item) => item.id === message.agentId) ?? agent : agent;
+            const named = isGroup && message.role === "assistant";
             return (
-              <article key={message.id} className={`chat-row ${message.role}`}>
+              <article key={message.id} className={`chat-row ${message.role}${named ? " named" : ""}`}>
                 {message.role === "assistant" && <AgentAvatar appearance={speaker.appearance} size={28} state={speaker.state} />}
-                <div className={`chat-bubble ${message.role}`} style={{ "--agent": speaker.appearance.color } as CSSProperties}><p>{message.content}</p></div>
+                <div className={`chat-bubble ${message.role}`} style={{ "--agent": speaker.appearance.color } as CSSProperties}>
+                  {named && <p className="chat-sender"><b>{speaker.name}</b><span>{speaker.title}</span></p>}
+                  <p>{message.content}</p>
+                </div>
               </article>
             );
           })}
-          {pending && (
-            <article className="chat-row assistant">
-              <AgentAvatar appearance={(agents.find((item) => item.id === pendingAgent) ?? agent).appearance} size={28} state="working" />
-              <div className="chat-bubble assistant pending" style={{ "--agent": (agents.find((item) => item.id === pendingAgent) ?? agent).appearance.color } as CSSProperties}><p>Writing…</p></div>
-            </article>
-          )}
+          {pending && (() => {
+            const speaker = agents.find((item) => item.id === pendingAgent) ?? agent;
+            return (
+              <article className={`chat-row assistant${isGroup ? " named" : ""}`}>
+                <AgentAvatar appearance={speaker.appearance} size={28} state="working" />
+                <div className="chat-bubble assistant pending" style={{ "--agent": speaker.appearance.color } as CSSProperties}>
+                  {isGroup && <p className="chat-sender"><b>{speaker.name}</b><span>{speaker.title}</span></p>}
+                  <p>Writing…</p>
+                </div>
+              </article>
+            );
+          })()}
           {faultHere && <p className="chat-error" role="alert">{fault.text}</p>}
         </div>
         <div className="chat-dock">
