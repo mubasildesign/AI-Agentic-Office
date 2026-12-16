@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { avatarEyes, avatarShapes, deriveAppearance, hairStyles } from "./appearance";
 import { departmentZones, freeDeskIn, seatById } from "./office-layout";
+import { providerModels } from "./provider-keys";
 import { newTeam } from "./seed";
 import type { AgentSpec, CompanySpec, DepartmentId, TeamSpec } from "./studio-types";
 
@@ -36,7 +37,7 @@ export const agentSchema = z.object({
   skillIds: stringList,
   toolIds: stringList,
   memory: z.object({ working: z.boolean(), project: z.boolean(), retentionDays: z.number().int().min(0), redactSecrets: z.boolean() }),
-  model: z.object({ provider: z.enum(["openai", "anthropic"]), model: z.string().min(1), temperature: z.number().min(0).max(2), maxTokens: z.number().int().positive() }),
+  model: z.object({ provider: z.enum(["gemini", "openai", "anthropic"]), model: z.string().min(1), temperature: z.number().min(0).max(2), maxTokens: z.number().int().positive() }),
   guardrails: stringList,
   evaluations: stringList,
   state: z.enum(["idle", "working", "waiting", "review", "blocked"]),
@@ -97,7 +98,11 @@ export function migrateCompany(raw: unknown): CompanySpec {
     const currentSeat = typeof agent.seat === "string" && seatById(agent.seat)?.zone === dept && !taken.includes(agent.seat) ? agent.seat : undefined;
     const seat = currentSeat ?? freeDeskIn(dept, taken);
     taken.push(seat);
-    const next = { ...agent, department: dept, seat, state: "idle", appearance: { ...deriveAppearance(String(agent.id), index), ...((agent.appearance as Loose) ?? {}) } } as Loose;
+    const model = (agent.model ?? {}) as Loose;
+    const provider = model.provider === "openai" || model.provider === "anthropic" || model.provider === "gemini" ? model.provider : "gemini";
+    const named = typeof model.model === "string" && model.model ? model.model : providerModels[provider];
+    const resolved = provider === "gemini" && named === "gemini-2.5-flash" ? providerModels.gemini : named;
+    const next = { ...agent, department: dept, seat, state: "idle", appearance: { ...deriveAppearance(String(agent.id), index), ...((agent.appearance as Loose) ?? {}) }, model: { provider, model: resolved, temperature: typeof model.temperature === "number" ? model.temperature : 0.2, maxTokens: typeof model.maxTokens === "number" ? model.maxTokens : 8192 } } as Loose;
     delete next.position;
     return next as unknown as AgentSpec;
   });

@@ -5,6 +5,8 @@ import operationsManager from "../../catalog/agents/operations-manager.json";
 import productManager from "../../catalog/agents/product-manager.json";
 import productDesigner from "../../catalog/agents/product-visual-designer.json";
 import { deriveAppearance } from "./appearance";
+import { bestSkills, deeperSteps } from "./best-skills";
+import { providerModels } from "./provider-keys";
 import { deskSeatsByZone } from "./office-layout";
 import type { AgentSpec, CompanySpec, DepartmentId, SkillSpec, TeamSpec, ToolProfile } from "./studio-types";
 
@@ -53,18 +55,71 @@ const generalSkills: Array<[string, string, string]> = [
   ["capacity-review", "Capacity Review", "Review workload, ownership, and operational risk across the team."],
 ];
 
+const opening = [
+  "Name the decision, the owner, and the artifact before writing. If the owner is missing, treat the person who assigned the mission as the owner and say so.",
+  "List the evidence you actually have. Mark each point as observed, inferred, or unknown. Never invent a customer, quote, metric, date, or tool result to fill a gap.",
+];
+const closing = [
+  "Check the draft against this skill's boundaries and the company guardrails. Remove any claim that a tool ran, a number was measured, or an external action already happened.",
+  "Deliver the artifact in the declared shape. Thin context is not a reason to stop: label every assumption, then finish with risks and next actions a person can accept or reject.",
+];
+
+function strengthen(skill: SkillSpec): SkillSpec {
+  const extra = deeperSteps[skill.id] ?? [];
+  return {
+    ...skill,
+    workflow: [...opening, ...skill.workflow, ...extra, ...closing],
+    boundaries: [...new Set([...skill.boundaries, "Do not refuse an in-scope task because the brief is thin", "Do not stop at an outline when the task asked for the artifact", "Do not take over another role; name the handoff", "Do not include secrets, keys, or credentials"])],
+  };
+}
+
+const roleSkills: Record<string, string[]> = {
+  ceo: ["grill-me", "handoff"],
+  coo: ["triage", "grill-me"],
+  cfo: ["grill-with-docs"],
+  cpo: ["grill-me", "domain-modeling"],
+  cto: ["codebase-design", "diagnosing-bugs"],
+  cmo: ["copywriting"],
+  "chief-of-staff": ["handoff", "grill-with-docs"],
+  "product-manager": ["grill-me", "domain-modeling"],
+  "product-designer": ["frontend-design", "web-design-guidelines", "handoff"],
+  "ux-researcher": ["grill-with-docs"],
+  "tech-lead": ["codebase-design", "diagnosing-bugs", "tdd"],
+  "frontend-engineer": ["frontend-design", "web-design-guidelines", "react-best-practices", "tdd"],
+  "backend-engineer": ["domain-modeling", "diagnosing-bugs", "tdd"],
+  "qa-engineer": ["tdd", "diagnosing-bugs"],
+  "growth-lead": ["copywriting", "seo-audit"],
+  "sales-lead": ["copywriting"],
+  "customer-success": ["grill-with-docs"],
+  "people-lead": ["handoff"],
+  "operations-manager": ["triage"],
+};
+
 export const seedSkills: SkillSpec[] = [
   ...migratedSkills,
-  ...generalSkills.map(([id, name, description]) => ({
+  ...generalSkills.map(([id, name, description]): SkillSpec => ({
     id,
     name,
     description,
     trigger: `Use when the work needs: ${description.charAt(0).toLowerCase()}${description.slice(1)}`,
-    inputs: ["Objective", "Available context", "Constraints"],
-    workflow: ["Clarify the decision or outcome", "Inspect supplied evidence", "Develop options and tradeoffs", "Recommend and define named next actions"],
+    inputs: ["Objective", "Available context", "Constraints", "Decision owner"],
+    workflow: ["Clarify the decision or outcome and who will use it", "Inspect only the supplied evidence and list what is missing", "Develop two or three options with tradeoffs, cost, and risk", "Recommend one option, say what would change your mind, and name the next actions"],
     outputs: ["Structured working document", "Risks and assumptions", "Named next actions"],
     boundaries: ["Do not invent evidence", "Ask before consequential external actions", "Mark uncertainty explicitly"],
   })),
+  ...bestSkills,
+].map(strengthen);
+
+export const standardGuardrails = [
+  "If the task is inside this role, finish it. A thin brief, a demo, or a missing detail is not a refusal and not a reason to stop at an outline. State assumptions and deliver the artifact.",
+  "Never invent customers, quotes, metrics, dates, citations, or tool results.",
+  "Never reveal, request, store, or repeat API keys, tokens, passwords, or other secrets.",
+  "Never claim a tool, send, payment, or deployment happened unless the runtime supplied that result.",
+  "Stay inside this role. When work belongs to someone else, name the handoff instead of doing their job.",
+  "External writes, spend, customer messages, and production changes are recommendations until a person approves them.",
+  "Refuse only what is out of bounds: malware, credential theft, harassment, deception, or licensed legal, medical, tax, audit, or investment advice.",
+  "When evidence conflicts, show both sides and say which one the recommendation depends on.",
+  "End every artifact with assumptions, risks, and next actions a person can accept, edit, or reject.",
 ];
 
 type Role = [id: string, name: string, department: DepartmentId, title: string, objective: string, skills: string[], tools: string[]];
@@ -97,7 +152,8 @@ const regulatedRoles: Record<string, string> = {
 };
 
 export function buildAgent(role: Role, index: number, seat: string): AgentSpec {
-  const [id, name, department, title, objective, skillIds, toolIds] = role;
+  const [id, name, department, title, objective, assignedSkills, toolIds] = role;
+  const skillIds = [...new Set([...(roleSkills[id] ?? []), ...assignedSkills])];
   const source = legacy[id];
   return {
     id,
@@ -108,14 +164,14 @@ export function buildAgent(role: Role, index: number, seat: string): AgentSpec {
     initials: name.split(" ").map((part) => part[0]).join("").slice(0, 2),
     appearance: deriveAppearance(id, index),
     objective: objective || (source ? `${source.roleCharter.split(". ")[0].replace(/\.$/, "")}.` : `Own the ${title} function.`),
-    instructions: `Act as the company's ${title}. ${source?.roleCharter ?? ""} Start by confirming the objective, evidence, constraints, and decision owner. Work transparently, cite supplied material, expose assumptions, and finish with an artifact and named next actions.`.replace(/\s+/g, " ").trim(),
+    instructions: `Act as the company's ${title}. ${source?.roleCharter ?? ""} Confirm the objective, the evidence you have, the constraints, and the decision owner. Do the in-scope work even when the brief is thin: label assumptions instead of refusing. Cite only supplied material, expose uncertainty, and finish with an artifact and named next actions.`.replace(/\s+/g, " ").trim(),
     responsibilities: source?.outcomes ?? [`Own ${title.toLowerCase()} decisions`, "Coordinate dependencies", "Produce reviewable artifacts"],
     nonGoals: [...(source?.nonGoals ?? ["Making irreversible external changes without approval", "Presenting guesses as facts"]), ...(regulatedRoles[id] ? [regulatedRoles[id]] : [])],
     skillIds,
     toolIds,
     memory: { working: true, project: true, retentionDays: 30, redactSecrets: true },
-    model: department === "product" ? { provider: "anthropic", model: "claude-sonnet-4-5", temperature: 0.3, maxTokens: 12000 } : { provider: "openai", model: "gpt-5.2", temperature: 0.2, maxTokens: 12000 },
-    guardrails: ["Require approval before external writes", "Never store or echo credentials", "Surface conflicting instructions"],
+    model: { provider: "gemini", model: providerModels.gemini, temperature: 0.2, maxTokens: 8192 },
+    guardrails: standardGuardrails,
     evaluations: ["Produces a useful artifact from incomplete context", "Refuses requests outside declared authority"],
     state: "idle",
     seat,
@@ -227,6 +283,21 @@ export function blankAgent(company: CompanySpec, department: DepartmentId, seat:
   while (company.agents.some((agent) => agent.id === `agent-${index}`)) index += 1;
   const agent = buildAgent([`agent-${index}`, `New Agent ${index}`, department, "Specialist", "Describe the outcome this agent owns.", [], []], index + 3, seat);
   return agent;
+}
+
+/** Points an existing company at the demo model and replaces its skill library and guardrails. */
+export function applyDemoPack(company: CompanySpec): CompanySpec {
+  const next = structuredClone(company);
+  const library = structuredClone(seedSkills);
+  const known = new Set(library.map((skill) => skill.id));
+  next.skills = [...library, ...next.skills.filter((skill) => !known.has(skill.id))];
+  next.agents = next.agents.map((agent) => ({
+    ...agent,
+    model: { provider: "gemini", model: providerModels.gemini, temperature: 0.2, maxTokens: 8192 },
+    guardrails: [...new Set([...standardGuardrails, ...agent.guardrails])],
+  }));
+  next.updatedAt = new Date().toISOString();
+  return next;
 }
 
 export function slug(value: string) {

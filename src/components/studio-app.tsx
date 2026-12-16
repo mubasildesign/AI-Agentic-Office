@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUUpLeft, ArrowUUpRight, Buildings, CaretDown, CheckCircle, CloudArrowUp, Cube, DownloadSimple, FileArrowUp, Graph, MagnifyingGlass, Play, Plus, Pulse, Robot, SidebarSimple, SquaresFour, Users, WarningCircle, Wrench, X } from "@phosphor-icons/react";
+import { ArrowUUpLeft, ArrowUUpRight, Buildings, CaretDown, CheckCircle, CloudArrowUp, Cube, DownloadSimple, FileArrowUp, Gear, Graph, MagnifyingGlass, Play, Plus, Pulse, Robot, SidebarSimple, SquaresFour, Users, WarningCircle, Wrench, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -9,22 +9,26 @@ import { Inspector } from "./inspector";
 import { OfficeView } from "./office-view";
 import { Onboarding } from "./onboarding";
 import { OperationsView } from "./operations-view";
+import { SettingsView } from "./settings-view";
+import { ToolsView } from "./tools-view";
+import { DeploymentsView } from "./deployments-view";
 import { PageHeader, Tag } from "./ui";
 import { useAvatarGaze } from "./use-avatar-gaze";
 import { StudioProvider, useStudio, type Section } from "@/lib/studio-store";
 import { compatibility, exportPackage, importPackage, type PackScope } from "@/lib/exporter";
 import { listCompanies, switchCompany } from "@/lib/db";
 import { getRunnerHealth, pairRunner, runnerToken, setRunnerToken, startMission, subscribeToRunner, type RunnerHealth } from "@/lib/runner-client";
+import { loadKeys } from "@/lib/provider-keys";
 import { blankAgent } from "@/lib/seed";
 import { freeDeskIn } from "@/lib/office-layout";
 import { validateCompany } from "@/lib/schema";
-import type { HostTarget, MissionSpec } from "@/lib/studio-types";
+import type { HostTarget, MissionSpec, TraceEvent } from "@/lib/studio-types";
 
 type NavItem = { id: Section | "office"; label: string; icon: typeof SquaresFour };
 const navGroups: Array<{ label?: string; items: NavItem[] }> = [
   { items: [{ id: "overview", label: "Company", icon: SquaresFour }, { id: "office", label: "2D office", icon: Buildings }] },
   { label: "Work", items: [{ id: "missions", label: "Missions", icon: Play }, { id: "agents", label: "Agents", icon: Robot }, { id: "teams", label: "Teams", icon: Users }] },
-  { label: "Manage", items: [{ id: "tools", label: "Tools", icon: Wrench }, { id: "deployments", label: "Deployments", icon: CloudArrowUp }, { id: "activity", label: "Activity", icon: Pulse }] },
+  { label: "Manage", items: [{ id: "tools", label: "Tools", icon: Wrench }, { id: "deployments", label: "Deployments", icon: CloudArrowUp }, { id: "activity", label: "Activity", icon: Pulse }, { id: "settings", label: "Settings", icon: Gear }] },
 ];
 
 const targetName: Record<HostTarget, string> = { agentpack: "Canonical AgentPack", codex: "Codex project", claude: "Claude Code plugin", docker: "Self-hosted runner" };
@@ -88,12 +92,26 @@ function StudioShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [dispatch, state.selection]);
   useEffect(() => { if (!state.notice) return; const timer = window.setTimeout(() => dispatch({ type: "notice" }), 5000); return () => window.clearTimeout(timer); }, [state.notice, dispatch]);
+  useEffect(() => { window.scrollTo(0, 0); }, [state.section, state.view]);
 
   const runMission = useCallback(async (mission: MissionSpec) => {
-    if (!paired) { setRunnerOpen(true); return; }
     dispatch({ type: "mission.status", id: mission.id, status: "queued" });
-    try { await startMission(state.company, mission, token); }
-    catch (reason) { dispatch({ type: "mission.status", id: mission.id, status: "failed" }); dispatch({ type: "notice", notice: reason instanceof Error ? reason.message : "Mission could not start" }); }
+    try {
+      if (paired) { await startMission(state.company, mission, token); return; }
+      const response = await fetch("/api/missions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ company: state.company, mission, keys: loadKeys() }) });
+      const body = await response.json().catch(() => ({}));
+      const events = (body.events ?? []) as TraceEvent[];
+      if (!response.ok || events.length === 0) throw new Error(body.error ?? "Mission could not start");
+      events.forEach((event) => dispatch({ type: "trace.add", event }));
+      const failed = events.at(-1)?.type === "mission.failed";
+      if (failed) {
+        dispatch({ type: "notice", notice: events.at(-1)?.message ?? "Mission failed" });
+        if (/API key/.test(events.at(-1)?.message ?? "")) dispatch({ type: "section", section: "settings" });
+      }
+    } catch (reason) {
+      dispatch({ type: "mission.status", id: mission.id, status: "failed" });
+      dispatch({ type: "notice", notice: reason instanceof Error ? reason.message : "Mission could not start" });
+    }
   }, [paired, dispatch, state.company, token]);
 
   const addAgent = useCallback(() => {
@@ -174,8 +192,9 @@ function StudioShell() {
             {state.view === "office"
               ? <OfficeView runnerOnline={Boolean(runner)} paired={paired} onOpenRunner={() => setRunnerOpen(true)} onNewMission={() => setMissionOpen(true)} onRunMission={runMission} />
               : state.section === "tools" ? <ToolsView />
-                : state.section === "deployments" ? <DeploymentView />
+                : state.section === "deployments" ? <DeploymentsView />
                   : state.section === "activity" ? <ActivityView />
+                    : state.section === "settings" ? <SettingsView />
                     : <OperationsView onNewMission={() => setMissionOpen(true)} onAddAgent={addAgent} onRunMission={runMission} />}
           </div>
         </main>
@@ -183,7 +202,7 @@ function StudioShell() {
       </div>
       {drawer && <button className="drawer-scrim" aria-label="Close navigation" onClick={() => setDrawer(false)} />}
       <RunnerDialog open={runnerOpen} onOpenChange={setRunnerOpen} runner={runner} paired={paired} onPair={pair} />
-      <MissionDialog key={missionOpen ? "open" : "closed"} open={missionOpen} onOpenChange={setMissionOpen} paired={paired} onRun={runMission} onNeedRunner={() => setRunnerOpen(true)} />
+      <MissionDialog key={missionOpen ? "open" : "closed"} open={missionOpen} onOpenChange={setMissionOpen} onRun={runMission} />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} extra={paletteCommands} />
       <input ref={importRef} type="file" accept=".zip,.agentpack" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ""; }} />
       {state.notice && <div className="toast" role="status"><CheckCircle /><span>{state.notice}</span><button aria-label="Dismiss" onClick={() => dispatch({ type: "notice" })}><X /></button></div>}
@@ -260,9 +279,9 @@ function RunnerDialog({ open, onOpenChange, runner, paired, onPair }: { open: bo
           <header className="dialog-head"><Dialog.Title>Local runner</Dialog.Title><Dialog.Close className="icon-button ghost" aria-label="Close"><X /></Dialog.Close></header>
           <dl className="status-list">
             <div><dt>Status</dt><dd>{runner ? <Tag tone={paired ? "success" : "warning"}>{paired ? "Paired" : "Found, not paired"}</Tag> : <Tag tone="critical">Not detected</Tag>}</dd></div>
-            {runner && <><div><dt>OpenAI</dt><dd><Tag tone={runner.providers.openai ? "success" : "neutral"}>{runner.providers.openai ? "Ready" : "No key"}</Tag></dd></div><div><dt>Anthropic</dt><dd><Tag tone={runner.providers.anthropic ? "success" : "neutral"}>{runner.providers.anthropic ? "Ready" : "No key"}</Tag></dd></div></>}
+            {runner && <><div><dt>Gemini</dt><dd><Tag tone={runner.providers.gemini ? "success" : "neutral"}>{runner.providers.gemini ? "Ready" : "No key"}</Tag></dd></div><div><dt>OpenAI</dt><dd><Tag tone={runner.providers.openai ? "success" : "neutral"}>{runner.providers.openai ? "Ready" : "No key"}</Tag></dd></div><div><dt>Anthropic</dt><dd><Tag tone={runner.providers.anthropic ? "success" : "neutral"}>{runner.providers.anthropic ? "Ready" : "No key"}</Tag></dd></div></>}
           </dl>
-          {!runner && <pre className="command-line">OPENAI_API_KEY=… ANTHROPIC_API_KEY=… npm run runner</pre>}
+          {!runner && <pre className="command-line">GEMINI_API_KEY=… npm run runner</pre>}
           {runner && !paired && (
             <>
               <label>Pairing code<input autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} onKeyDown={(event) => { if (event.key === "Enter" && code.length === 6) void submit(); }} placeholder="6 digits from the runner terminal" /></label>
@@ -276,7 +295,7 @@ function RunnerDialog({ open, onOpenChange, runner, paired, onPair }: { open: bo
   );
 }
 
-function MissionDialog({ open, onOpenChange, paired, onRun, onNeedRunner }: { open: boolean; onOpenChange: (open: boolean) => void; paired: boolean; onRun: (mission: MissionSpec) => void; onNeedRunner: () => void }) {
+function MissionDialog({ open, onOpenChange, onRun }: { open: boolean; onOpenChange: (open: boolean) => void; onRun: (mission: MissionSpec) => void }) {
   const { state, dispatch } = useStudio();
   const [title, setTitle] = useState("");
   const [objective, setObjective] = useState("");
@@ -293,7 +312,7 @@ function MissionDialog({ open, onOpenChange, paired, onRun, onNeedRunner }: { op
     dispatch({ type: "mission.add", mission });
     onOpenChange(false);
     setTitle(""); setObjective(""); setContext("");
-    if (run) { if (paired) onRun(mission); else onNeedRunner(); }
+    if (run) onRun(mission);
   }
 
   return (
@@ -317,68 +336,11 @@ function MissionDialog({ open, onOpenChange, paired, onRun, onNeedRunner }: { op
           </div>
           <div className="dialog-actions">
             <button className="button" disabled={!objective.trim() || !assignee} onClick={() => create(false)}>Save draft</button>
-            <button className="button primary" disabled={!objective.trim() || !assignee} onClick={() => create(true)}><Play /> {paired ? "Start mission" : "Save and pair runner"}</button>
+            <button className="button primary" disabled={!objective.trim() || !assignee} onClick={() => create(true)}><Play /> Start mission</button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-  );
-}
-
-function ToolsView() {
-  const { state } = useStudio();
-  return (
-    <section className="operations-page">
-      <PageHeader title="Tools and permissions" />
-      <div className="table-panel">
-        <table>
-          <thead><tr><th>Tool</th><th>Transport</th><th>Capabilities</th><th>Approval</th><th>Agents</th><th>Status</th></tr></thead>
-          <tbody>
-            {state.company.tools.map((tool) => (
-              <tr key={tool.id}>
-                <td><div className="table-person"><span className="tool-glyph"><Wrench /></span><div><b>{tool.name}</b></div></div></td>
-                <td>{tool.command ? "MCP stdio" : tool.url ? "MCP HTTP" : tool.transport.toUpperCase()}</td>
-                <td>{tool.capabilities.join(", ")}</td>
-                <td className="capitalize">{tool.approval === "writes" ? "Before writes" : tool.approval}</td>
-                <td>{state.company.agents.filter((agent) => agent.toolIds.includes(tool.id)).length}</td>
-                <td><Tag tone={tool.enabled ? "success" : "neutral"}>{tool.enabled ? "Declared" : "Disabled"}</Tag></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="message-strip"><WarningCircle /><span>Credentials are never packaged. Exports contain declarations only.</span></div>
-    </section>
-  );
-}
-
-function DeploymentView() {
-  const { state } = useStudio();
-  return (
-    <section className="operations-page">
-      <PageHeader title="Deployments" />
-      <div className="deployment-grid">
-        {(["agentpack", "codex", "claude", "docker"] as HostTarget[]).map((target) => {
-          const report = compatibility(state.company, target);
-          return (
-            <article className="deployment-card" key={target}>
-              <header><span className="deployment-icon"><PackageIcon target={target} /></span><h2>{targetName[target]}</h2></header>
-              <div className="deployment-counts">
-                <Tag tone="success">{report.supported.length} supported</Tag>
-                {report.degraded.length > 0 && <Tag tone="warning">{report.degraded.length} degraded</Tag>}
-                {report.unsupported.length > 0 && <Tag tone="critical">{report.unsupported.length} unsupported</Tag>}
-              </div>
-              <ul className="compat-list">
-                {report.supported.map((item) => <li key={item} className="good"><CheckCircle />{item}</li>)}
-                {report.degraded.map((item) => <li key={item} className="warn"><WarningCircle />{item}</li>)}
-                {report.unsupported.map((item) => <li key={item} className="bad"><X />{item}</li>)}
-              </ul>
-              <button className="button full" onClick={() => void exportPackage(state.company, target)}><DownloadSimple /> Export</button>
-            </article>
-          );
-        })}
-      </div>
-    </section>
   );
 }
 

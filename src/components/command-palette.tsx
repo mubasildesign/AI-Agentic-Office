@@ -14,7 +14,7 @@ export function CommandPalette({ open, onOpenChange, extra }: { open: boolean; o
   const [active, setActive] = useState(0);
 
   const commands = useMemo<PaletteCommand[]>(() => {
-    const sections: Array<[Section, string]> = [["overview", "Company overview"], ["agents", "Agents"], ["teams", "Teams"], ["missions", "Missions"], ["tools", "Tools"], ["deployments", "Deployments"], ["activity", "Activity"]];
+    const sections: Array<[Section, string]> = [["overview", "Company overview"], ["agents", "Agents"], ["teams", "Teams"], ["missions", "Missions"], ["tools", "Tools"], ["deployments", "Deployments"], ["activity", "Activity"], ["settings", "Settings"]];
     return [
       ...extra,
       ...sections.map(([section, label]) => ({ id: `go-${section}`, label: `Go to ${label}`, group: "Navigate", run: () => dispatch({ type: "section", section }) })),

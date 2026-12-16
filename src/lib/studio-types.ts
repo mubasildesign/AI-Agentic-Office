@@ -45,7 +45,7 @@ export interface MemoryPolicy {
 }
 
 export interface ModelPolicy {
-  provider: "openai" | "anthropic";
+  provider: "gemini" | "openai" | "anthropic";
   model: string;
   temperature: number;
   maxTokens: number;

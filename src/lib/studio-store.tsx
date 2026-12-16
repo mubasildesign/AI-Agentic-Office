@@ -2,10 +2,10 @@
 
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef } from "react";
 import { loadActiveCompany, saveCompany } from "./db";
-import type { AgentSpec, AgentState, CompanySpec, MissionSpec, TeamSpec, TraceEvent } from "./studio-types";
+import type { AgentSpec, AgentState, CompanySpec, DeploymentProfile, MissionSpec, TeamSpec, ToolProfile, TraceEvent } from "./studio-types";
 
 export type Selection = { kind: "agent" | "team" | "mission"; id: string } | null;
-export type Section = "overview" | "agents" | "teams" | "missions" | "tools" | "deployments" | "activity";
+export type Section = "overview" | "agents" | "teams" | "missions" | "tools" | "deployments" | "activity" | "settings";
 export type View = "operations" | "office";
 
 type Snapshot = { company: CompanySpec; selection: Selection };
@@ -38,6 +38,8 @@ export type Action =
   | { type: "team.add"; team: TeamSpec }
   | { type: "team.update"; id: string; patch: Partial<TeamSpec> }
   | { type: "team.remove"; id: string }
+  | { type: "tool.update"; id: string; patch: Partial<ToolProfile> }
+  | { type: "deployment.update"; deployment: DeploymentProfile }
   | { type: "mission.add"; mission: MissionSpec }
   | { type: "mission.assign"; id: string; assigneeType: MissionSpec["assigneeType"]; assigneeId: string }
   | { type: "mission.status"; id: string; status: MissionSpec["status"] }
@@ -130,6 +132,12 @@ export function reducer(state: StudioState, action: Action): StudioState {
     case "team.add": return commit(state, { ...state.company, teams: [...state.company.teams, action.team] }, { kind: "team", id: action.team.id });
     case "team.update": return commit(state, { ...state.company, teams: state.company.teams.map((team) => (team.id === action.id ? { ...team, ...action.patch } : team)) });
     case "team.remove": return commit(state, { ...state.company, teams: state.company.teams.filter((team) => team.id !== action.id) }, null);
+    case "tool.update": return commit(state, { ...state.company, tools: state.company.tools.map((tool) => (tool.id === action.id ? { ...tool, ...action.patch } : tool)) });
+    case "deployment.update": {
+      const has = state.company.deployments.some((item) => item.target === action.deployment.target);
+      const deployments = has ? state.company.deployments.map((item) => (item.target === action.deployment.target ? { ...item, ...action.deployment } : item)) : [...state.company.deployments, action.deployment];
+      return commit(state, { ...state.company, deployments });
+    }
     case "mission.add": return commit(state, { ...state.company, missions: [action.mission, ...state.company.missions] }, { kind: "mission", id: action.mission.id });
     case "mission.assign": return commit(state, setMission(state.company, action.id, { assigneeType: action.assigneeType, assigneeId: action.assigneeId }));
     case "mission.status": return { ...state, company: setMission(state.company, action.id, { status: action.status }) };

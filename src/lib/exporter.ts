@@ -1,6 +1,6 @@
 import JSZip from "jszip";
 import { migrateCompany } from "./schema";
-import type { AgentSpec, CompanySpec, CompatibilityReport, HostTarget, SkillSpec } from "./studio-types";
+import type { AgentSpec, CompanySpec, CompatibilityReport, DeploymentProfile, HostTarget, SkillSpec } from "./studio-types";
 
 export type PackScope = { kind: "company" } | { kind: "agent"; id: string } | { kind: "team"; id: string };
 
@@ -53,7 +53,8 @@ export function compatibility(company: CompanySpec, target: HostTarget): Compati
   const approvals = company.teams.some((team) => team.approvalPolicy.requiredFor.length) || company.tools.some((tool) => tool.approval !== "never");
   const projectMemory = company.agents.some((agent) => agent.memory.project);
   const openai = company.agents.filter((agent) => agent.model.provider === "openai").length;
-  const anthropic = company.agents.length - openai;
+  const anthropic = company.agents.filter((agent) => agent.model.provider === "anthropic").length;
+  const gemini = company.agents.filter((agent) => agent.model.provider === "gemini").length;
   const budgets = company.teams.some((team) => team.budget.maxCostUsd !== undefined);
 
   if (target === "agentpack") {
@@ -61,7 +62,7 @@ export function compatibility(company: CompanySpec, target: HostTarget): Compati
     return report;
   }
   if (target === "docker") {
-    report.supported.push("Agents", "Skills", "MCP stdio and HTTP profiles", "OpenAI and Anthropic model policies", "Trace streaming");
+    report.supported.push("Agents", "Skills", "MCP stdio and HTTP profiles", "Gemini, OpenAI, and Anthropic model policies", "Trace streaming");
     if (hasTeams) report.supported.push("Supervisor teams with delegation and synthesis");
     if (approvals) report.supported.push("Approval checkpoints through the runner API");
     if (projectMemory) report.degraded.push("Project memory needs a mounted volume to persist between container restarts");
@@ -75,8 +76,8 @@ export function compatibility(company: CompanySpec, target: HostTarget): Compati
   if (approvals) report.degraded.push(target === "claude" ? "Approval policies map to Claude Code permission prompts, not per-team approvers" : "Approval policies map to Codex approval mode, not per-team approvers");
   if (projectMemory) report.degraded.push("Memory retention is documented in instructions; the host manages its own memory");
   if (budgets) report.unsupported.push("Team cost budgets are not enforced by the host");
-  if (target === "codex" && anthropic) report.degraded.push(`${anthropic} agent(s) use Anthropic models and fall back to the Codex default model`);
-  if (target === "claude" && openai) report.degraded.push(`${openai} agent(s) use OpenAI models and are set to inherit the Claude Code model`);
+  if (target === "codex" && anthropic + gemini) report.degraded.push(`${anthropic + gemini} agent(s) use a non-OpenAI model and fall back to the Codex default model`);
+  if (target === "claude" && openai + gemini) report.degraded.push(`${openai + gemini} agent(s) use a non-Anthropic model and are set to inherit the Claude Code model`);
   if (target === "codex") report.unsupported.push("Per-agent temperature");
   report.unsupported.push("Trace streaming to AI Office Studio", "Scheduled missions");
   return report;
@@ -89,28 +90,52 @@ function claudeModel(agent: AgentSpec) {
   return "sonnet";
 }
 
-export async function buildPackage(company: CompanySpec, target: HostTarget, scope: PackScope = { kind: "company" }) {
+export interface PackageOptions {
+  includeTools?: boolean;
+  includeEvaluations?: boolean;
+  install?: DeploymentProfile["scope"];
+}
+
+export function deploymentProfile(company: CompanySpec, target: HostTarget): DeploymentProfile {
+  return company.deployments.find((item) => item.target === target) ?? {
+    id: `${target}-default`,
+    target,
+    scope: target === "docker" ? "container" : "project",
+    includeTools: true,
+    includeEvaluations: true,
+  };
+}
+
+export function packageOptions(company: CompanySpec, target: HostTarget): PackageOptions {
+  const profile = deploymentProfile(company, target);
+  return { includeTools: profile.includeTools, includeEvaluations: profile.includeEvaluations, install: profile.scope };
+}
+
+export async function buildPackage(company: CompanySpec, target: HostTarget, scope: PackScope = { kind: "company" }, options: PackageOptions = {}) {
   const pack = scopeCompany(company, scope);
   const report = compatibility(pack, target);
+  const includeTools = options.includeTools !== false;
+  const includeEvaluations = options.includeEvaluations !== false;
+  const agentFile = (agent: AgentSpec) => `${agentBody(agent, pack)}${includeEvaluations && agent.evaluations.length ? `\n\n## Evaluations\n\n${list(agent.evaluations)}\n` : ""}`;
   const zip = new JSZip();
   zip.file("agentpack.json", JSON.stringify({ format: AGENTPACK_FORMAT, formatVersion: AGENTPACK_VERSION, scope, generatedFor: target, compatibility: report, company: pack }, null, 2));
   zip.file("COMPATIBILITY.md", `# Compatibility: ${target}\n\n## Supported\n\n${list(report.supported) || "None"}\n\n## Degraded\n\n${list(report.degraded) || "None"}\n\n## Unsupported\n\n${list(report.unsupported) || "None"}\n`);
-  zip.file("README.md", `# ${pack.name}\n\n${pack.description}\n\nGenerated by AI Office Studio. \`agentpack.json\` is the canonical, lossless source; host-specific files are generated from it. Secrets are never included; configure provider keys and tool credentials in the target host.\n`);
+  zip.file("README.md", `# ${pack.name}\n\n${pack.description}\n\nGenerated by AI Office Studio. \`agentpack.json\` is the canonical, lossless source; host-specific files are generated from it. Secrets are never included; configure provider keys and tool credentials in the target host.${options.install ? `\n\nInstall scope: ${options.install}.` : ""}\n`);
 
-  const enabledTools = pack.tools.filter((tool) => tool.enabled);
+  const enabledTools = includeTools ? pack.tools.filter((tool) => tool.enabled) : [];
   if (target === "agentpack") {
     pack.skills.forEach((skill) => zip.file(`skills/${skill.id}/SKILL.md`, skillMarkdown(skill)));
-    pack.agents.forEach((agent) => zip.file(`agents/${agent.id}.md`, agentBody(agent, pack)));
+    pack.agents.forEach((agent) => zip.file(`agents/${agent.id}.md`, agentFile(agent)));
   } else if (target === "codex") {
     const agentEntries = pack.agents.map((agent) => `[agents.${agent.id}]\ndescription = ${tomlString(`${agent.title}: ${agent.objective}`)}\nconfig_file = "agents/${agent.id}.toml"\n`).join("\n");
     const mcp = enabledTools.map((tool) => tool.command ? `[mcp_servers.${tool.id}]\ncommand = ${tomlString(tool.command.split(" ")[0])}\nargs = [${tool.command.split(" ").slice(1).map(tomlString).join(", ")}]\n` : `[mcp_servers.${tool.id}]\nurl = ${tomlString(tool.url ?? "")}\n`).join("\n");
     zip.file(".codex/config.toml", `# Generated by AI Office Studio. Review MCP servers before enabling them.\n[features]\nmulti_agent = true\n\n${agentEntries}\n${mcp}`);
-    pack.agents.forEach((agent) => zip.file(`.codex/agents/${agent.id}.toml`, `${agent.model.provider === "openai" ? `model = ${tomlString(agent.model.model)}\n` : ""}developer_instructions = ${tomlBlock(agentBody(agent, pack))}\n`));
+    pack.agents.forEach((agent) => zip.file(`.codex/agents/${agent.id}.toml`, `${agent.model.provider === "openai" ? `model = ${tomlString(agent.model.model)}\n` : ""}developer_instructions = ${tomlBlock(agentFile(agent))}\n`));
     pack.skills.forEach((skill) => zip.file(`.agents/skills/${skill.id}/SKILL.md`, skillMarkdown(skill)));
     zip.file("AGENTS.md", `# ${pack.name}\n\nThis project defines ${pack.agents.length} agents in \`.codex/agents\`. ${pack.teams.map((team) => `${team.name} is supervised by ${team.leadAgentId}.`).join(" ")}\n`);
   } else if (target === "claude") {
     zip.file(".claude-plugin/plugin.json", JSON.stringify({ name: pack.id, version: pack.version, description: pack.description, author: { name: "AI Office Studio export" } }, null, 2));
-    pack.agents.forEach((agent) => zip.file(`agents/${agent.id}.md`, `---\nname: ${agent.id}\ndescription: ${yamlValue(`${agent.title}. ${agent.objective}`)}\nmodel: ${claudeModel(agent)}\n---\n\n${agentBody(agent, pack)}`));
+    pack.agents.forEach((agent) => zip.file(`agents/${agent.id}.md`, `---\nname: ${agent.id}\ndescription: ${yamlValue(`${agent.title}. ${agent.objective}`)}\nmodel: ${claudeModel(agent)}\n---\n\n${agentFile(agent)}`));
     pack.skills.forEach((skill) => zip.file(`skills/${skill.id}/SKILL.md`, skillMarkdown(skill)));
     zip.file(".mcp.json", JSON.stringify({ mcpServers: Object.fromEntries(enabledTools.map((tool) => [tool.id, tool.command ? { command: tool.command.split(" ")[0], args: tool.command.split(" ").slice(1) } : { type: "http", url: tool.url }])) }, null, 2));
   } else if (target === "docker") {
@@ -122,8 +147,8 @@ export async function buildPackage(company: CompanySpec, target: HostTarget, sco
   return { zip, report, pack };
 }
 
-export async function exportPackage(company: CompanySpec, target: HostTarget, scope: PackScope = { kind: "company" }) {
-  const { zip, pack } = await buildPackage(company, target, scope);
+export async function exportPackage(company: CompanySpec, target: HostTarget, scope: PackScope = { kind: "company" }, options?: PackageOptions) {
+  const { zip, pack } = await buildPackage(company, target, scope, options ?? packageOptions(company, target));
   const blob = await zip.generateAsync({ type: "blob" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

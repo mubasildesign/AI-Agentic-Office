@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { blankCompany, seedCompany, startupCompany } from "../src/lib/seed";
+import { modelUnavailable, rankModels } from "../src/lib/models";
 import { companySchema, migrateCompany, validateCompany } from "../src/lib/schema";
 import { allDeskSeats, blockers, findPath, meetingSeats, walkable } from "../src/lib/office-layout";
-import { buildPackage, compatibility, importPackage, readPackage } from "../src/lib/exporter";
+import { buildPackage, compatibility, importPackage, packageOptions, readPackage } from "../src/lib/exporter";
 import { initialStudioState, reducer, type StudioState } from "../src/lib/studio-store";
 import { statesAt } from "../src/lib/trace-replay";
 import type { TraceEvent } from "../src/lib/studio-types";
@@ -22,7 +23,12 @@ test("startup template has 19 valid agents with unique desks and migrated catalo
   assert.deepEqual(validateCompany(company).filter((issue) => issue.level === "error"), []);
   const pm = company.agents.find((agent) => agent.id === "product-manager")!;
   assert.ok(pm.skillIds.includes("prd-authoring"));
-  assert.ok(company.skills.some((skill) => skill.id === "prd-authoring" && skill.workflow.length > 2));
+  assert.ok(company.skills.some((skill) => skill.id === "prd-authoring" && skill.workflow.length >= 6));
+  assert.ok(company.skills.some((skill) => skill.id === "grill-me"));
+  assert.ok(company.skills.some((skill) => skill.id === "frontend-design"));
+  assert.ok(company.agents.every((agent) => agent.model.provider === "gemini" && agent.model.model === "gemini-3.5-flash"));
+  const known = new Set(company.skills.map((skill) => skill.id));
+  assert.ok(company.agents.every((agent) => agent.skillIds.every((id) => known.has(id))));
   assert.ok(company.agents.find((agent) => agent.id === "cfo")!.nonGoals.some((item) => item.includes("licensed financial")));
 });
 
@@ -108,7 +114,8 @@ test("adapters generate native files and never include secrets", async () => {
   const claude = await buildPackage(company, "claude");
   const designer = await claude.zip.file("agents/product-designer.md")!.async("string");
   assert.match(designer, /^---\nname: product-designer\n/);
-  assert.match(designer, /model: sonnet/);
+  assert.match(designer, /model: inherit/);
+  assert.match(designer, /- frontend-design/);
   assert.ok(claude.zip.file(".claude-plugin/plugin.json"));
   assert.ok(JSON.parse(await claude.zip.file(".mcp.json")!.async("string")).mcpServers.github);
 
@@ -133,7 +140,8 @@ test("compatibility reports never silently flatten teams, approvals, or memory",
     assert.ok(report.degraded.some((item) => item.includes("Approval")));
     assert.ok(report.degraded.some((item) => item.includes("Memory")));
   }
-  assert.ok(compatibility(company, "claude").degraded.some((item) => item.includes("OpenAI")));
+  assert.ok(compatibility(company, "claude").degraded.some((item) => item.includes("non-Anthropic")));
+  assert.ok(compatibility(company, "codex").degraded.some((item) => item.includes("non-OpenAI")));
   assert.ok(compatibility(company, "docker").supported.some((item) => item.includes("Supervisor teams")));
   const solo = blankCompany("Solo");
   assert.ok(!compatibility(solo, "codex").degraded.some((item) => item.includes("Supervisor teams")));
@@ -186,4 +194,33 @@ test("trace events drive mission and agent state, and replay matches", () => {
   for (const event of events.slice(3)) state = reducer(state, { type: "trace.add", event });
   assert.equal(state.company.missions[0].status, "completed");
   assert.ok(state.company.agents.every((agent) => agent.state === "idle"));
+});
+
+test("gemini 3.5 flash is preferred and other models from the api follow it", () => {
+  assert.deepEqual(
+    rankModels("gemini", ["models/gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-embedding-001", "gemini-3.5-flash-lite"]),
+    ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite"],
+  );
+  const legacy = structuredClone(startupCompany());
+  legacy.agents[0].model.model = "gemini-2.5-flash";
+  assert.equal(migrateCompany(legacy).agents[0].model.model, "gemini-3.5-flash");
+  assert.equal(modelUnavailable(404, "models/gemini-3.5-flash is not found"), true);
+  assert.equal(modelUnavailable(401, "API key not valid"), false);
+  assert.equal(modelUnavailable(429, "quota exceeded"), false);
+});
+
+test("tool access and deployment options change what an export contains", async () => {
+  let state = ready();
+  state = reducer(state, { type: "tool.update", id: "github", patch: { approval: "always", enabled: false } });
+  assert.equal(state.company.tools.find((tool) => tool.id === "github")!.enabled, false);
+  state = reducer(state, { type: "undo" });
+  assert.equal(state.company.tools.find((tool) => tool.id === "github")!.enabled, true);
+  state = reducer(state, { type: "deployment.update", deployment: { id: "codex-project", target: "codex", scope: "user", includeTools: false, includeEvaluations: false } });
+  const omitted = await buildPackage(state.company, "codex", { kind: "company" }, packageOptions(state.company, "codex"));
+  const config = await omitted.zip.file(".codex/config.toml")!.async("string");
+  assert.doesNotMatch(config, /mcp_servers/);
+  const ceo = await omitted.zip.file(".codex/agents/ceo.toml")!.async("string");
+  assert.doesNotMatch(ceo, /## Evaluations/);
+  const kept = await buildPackage(startupCompany(), "codex");
+  assert.match(await kept.zip.file(".codex/agents/ceo.toml")!.async("string"), /## Evaluations/);
 });

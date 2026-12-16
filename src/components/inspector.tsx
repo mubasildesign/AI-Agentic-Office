@@ -1,12 +1,15 @@
 "use client";
 
-import { CheckCircle, Copy, DownloadSimple, Play, Prohibit, Stop, Trash, WarningCircle, X } from "@phosphor-icons/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, Circle, CheckCircle, Copy, DownloadSimple, Play, Prohibit, Stop, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { AgentAvatar } from "./agent-avatar";
+import { Tag } from "./ui";
 import { paintCharacter } from "./office/pixel-art";
 import { useSelected, useStudio } from "@/lib/studio-store";
 import { avatarColors, avatarEyes, avatarShapes, hairColors, hairStyles, pantsColors, skinTones } from "@/lib/appearance";
+import { emptyKeySnapshot, loadKeys, providerModels, subscribeKeys, type ProviderId } from "@/lib/provider-keys";
+import { ToolLogo } from "./tool-logo";
 import { compatibility } from "@/lib/exporter";
 import { agentSchema, teamSchema } from "@/lib/schema";
 import { departmentNames } from "@/lib/seed";
@@ -57,15 +60,15 @@ function useDraft<T>(value: T) {
   return { draft, setDraft, setEditing };
 }
 
-function TextField({ label, value, onCommit, multiline, rows = 3 }: { label: string; value: string; onCommit: (value: string) => void; multiline?: boolean; rows?: number }) {
+function TextField({ label, value, onCommit, multiline, rows = 3, placeholder }: { label: string; value: string; onCommit: (value: string) => void; multiline?: boolean; rows?: number; placeholder?: string }) {
   const { draft, setDraft, setEditing } = useDraft(value);
   const commit = () => { setEditing(false); if (draft !== value) onCommit(draft); };
-  const shared = { value: draft, onFocus: () => setEditing(true), onBlur: commit, onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value) };
+  const shared = { value: draft, placeholder, onFocus: () => setEditing(true), onBlur: commit, onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(event.target.value) };
   return <label>{label}{multiline ? <textarea rows={rows} {...shared} /> : <input {...shared} onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); }} />}</label>;
 }
 
-function ListField({ label, values, onCommit }: { label: string; values: string[]; onCommit: (values: string[]) => void }) {
-  return <TextField label={label} value={values.join("\n")} multiline rows={Math.max(3, values.length + 1)} onCommit={(value) => onCommit(value.split("\n").map((item) => item.trim()).filter(Boolean))} />;
+function ListField({ label, values, onCommit, placeholder }: { label: string; values: string[]; onCommit: (values: string[]) => void; placeholder?: string }) {
+  return <TextField label={label} value={values.join("\n")} multiline rows={Math.max(3, values.length + 1)} placeholder={placeholder} onCommit={(value) => onCommit(value.split("\n").map((item) => item.trim()).filter(Boolean))} />;
 }
 
 function NumberField({ label, value, onCommit, min, max, step }: { label: string; value: number; onCommit: (value: number) => void; min?: number; max?: number; step?: number }) {
@@ -77,7 +80,23 @@ function SectionTitle({ title }: { title: string }) { return <div className="sec
 
 /* ---------- Agent editor ---------- */
 
-const agentTabs = ["Identity", "Objectives", "Instructions", "Skills", "Tools", "Memory", "Guardrails", "Models", "Evaluations", "Compatibility", "Manifest"] as const;
+const agentTabs = ["Overview", "Instructions", "Skills", "Model", "Evals", "Export"] as const;
+type AgentTab = (typeof agentTabs)[number];
+
+interface AgentCheck { id: string; label: string; tab: AgentTab; required: boolean; done: boolean }
+
+/** What an agent needs before it can be exported. Required items block export; the rest make it reliable. */
+function agentChecks(agent: AgentSpec): AgentCheck[] {
+  return [
+    { id: "role", label: "Role and name", tab: "Overview", required: true, done: Boolean(agent.title.trim() && agent.name.trim()) },
+    { id: "instructions", label: "Operating instructions", tab: "Instructions", required: true, done: Boolean(agent.instructions.trim()) },
+    { id: "model", label: "Model", tab: "Model", required: true, done: Boolean(agent.model.model.trim()) },
+    { id: "objective", label: "Objective", tab: "Instructions", required: false, done: Boolean(agent.objective.trim()) },
+    { id: "boundaries", label: "Boundaries (non-goals or guardrails)", tab: "Instructions", required: false, done: agent.nonGoals.length + agent.guardrails.length > 0 },
+    { id: "skills", label: "At least one skill", tab: "Skills", required: false, done: agent.skillIds.length > 0 },
+    { id: "evals", label: "Evaluation cases", tab: "Evals", required: false, done: agent.evaluations.length > 0 },
+  ];
+}
 
 function PixelPreview({ appearance }: { appearance: AgentAppearance }) {
   const src = useMemo(() => paintCharacter(appearance, "down", "stand").toDataURL(), [appearance]);
@@ -85,21 +104,69 @@ function PixelPreview({ appearance }: { appearance: AgentAppearance }) {
   return src ? <img className="pixel-preview" src={src} alt="Office character preview" width={48} height={72} /> : <span className="pixel-preview" />;
 }
 
+function ModelField({ agent, update }: { agent: AgentSpec; update: (patch: Partial<AgentSpec>) => void }) {
+  const keys = useSyncExternalStore(subscribeKeys, loadKeys, emptyKeySnapshot);
+  const provider = agent.model.provider;
+  const [choices, setChoices] = useState<{ provider: ProviderId; ids: string[] } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider, key: keys[provider] }), signal: controller.signal })
+      .then((response) => response.json())
+      .then((body) => { if (!controller.signal.aborted) setChoices({ provider, ids: body.models ?? [] }); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [provider, keys]);
+  const ids = choices?.provider === provider ? choices.ids : [];
+  if (ids.length === 0) return <TextField label="Model name" value={agent.model.model} onCommit={(model) => update({ model: { ...agent.model, model } })} />;
+  const options = [...new Set([agent.model.model, ...ids])];
+  return (
+    <label>Model
+      <select aria-label="Model" value={agent.model.model} onChange={(event) => update({ model: { ...agent.model, model: event.target.value } })}>
+        {options.map((id) => <option key={id} value={id}>{id}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function AgentEditor({ agent }: { agent: AgentSpec }) {
   const { state, dispatch } = useStudio();
+  const [tab, setTab] = useState<AgentTab>("Overview");
   const update = (patch: Partial<AgentSpec>) => dispatch({ type: "agent.update", id: agent.id, patch });
   const look = (patch: Partial<AgentAppearance>) => update({ appearance: { ...agent.appearance, ...patch } });
+  const checks = agentChecks(agent);
+  const done = checks.filter((check) => check.done).length;
+  const blocked = checks.some((check) => check.required && !check.done);
+  const pending = (id: AgentTab) => checks.filter((check) => check.tab === id && !check.done).length;
 
   return (
-    <Tabs.Root defaultValue="Identity" className="inspector-tabs">
-      <Tabs.List aria-label="Agent configuration">{agentTabs.map((tab) => <Tabs.Trigger key={tab} value={tab}>{tab}</Tabs.Trigger>)}</Tabs.List>
+    <Tabs.Root value={tab} onValueChange={(value) => setTab(value as AgentTab)} className="inspector-tabs">
+      <div className="agent-status">
+        <Tag tone={blocked ? "critical" : done === checks.length ? "success" : "warning"}>{blocked ? "Not exportable" : `${done} of ${checks.length} ready`}</Tag>
+        <span className="saved-note">Saved</span>
+      </div>
+      <Tabs.List aria-label="Agent configuration">
+        {agentTabs.map((item) => {
+          const count = pending(item);
+          return <Tabs.Trigger key={item} value={item}>{item}{count > 0 && <span className="tab-count" aria-label={`${count} to review`}>{count}</span>}</Tabs.Trigger>;
+        })}
+      </Tabs.List>
       <div className="inspector-scroll">
-        <Tabs.Content value="Identity">
+        <Tabs.Content value="Overview">
           <div className="agent-identity">
             <AgentAvatar appearance={agent.appearance} size={52} state={agent.state} />
             <PixelPreview appearance={agent.appearance} />
             <div><b>{agent.title}</b><small>{agent.name} · {departmentNames[agent.department]}</small></div>
           </div>
+          <SectionTitle title="Readiness" />
+          <ul className="readiness-list">
+            {checks.map((check) => (
+              <li key={check.id} className={check.done ? "done" : check.required ? "required" : ""}>
+                {check.done ? <CheckCircle /> : check.required ? <WarningCircle /> : <Circle />}
+                <span>{check.label}{!check.done && check.required && <em>Required</em>}</span>
+                {!check.done && <button className="text-button" onClick={() => setTab(check.tab)}>Fix <ArrowRight /></button>}
+              </li>
+            ))}
+          </ul>
           <div className="two-fields">
             <TextField label="Role" value={agent.title} onCommit={(title) => update({ title })} />
             <TextField label="Name" value={agent.name} onCommit={(name) => update({ name, initials: name.split(" ").map((part) => part[0]).join("").slice(0, 2) })} />
@@ -109,91 +176,75 @@ function AgentEditor({ agent }: { agent: AgentSpec }) {
               {departmentZones.map((dept) => <option key={dept} value={dept}>{departmentNames[dept]}</option>)}
             </select>
           </label>
-          <SectionTitle title="Icon" />
-          <div className="swatch-grid shapes" role="radiogroup" aria-label="Icon shape">
-            {avatarShapes.map((shape) => <button key={shape} role="radio" aria-checked={agent.appearance.shape === shape} aria-label={shape} className={agent.appearance.shape === shape ? "on" : ""} onClick={() => look({ shape })}><AgentAvatar appearance={{ ...agent.appearance, shape }} size={28} /></button>)}
-          </div>
-          <div className="swatch-grid colors" role="radiogroup" aria-label="Icon color">
-            {avatarColors.map((color) => <button key={color} role="radio" aria-checked={agent.appearance.color === color} aria-label={color} className={agent.appearance.color === color ? "on" : ""} style={{ background: color }} onClick={() => look({ color })} />)}
-          </div>
-          <div className="segmented" role="radiogroup" aria-label="Eyes">
-            {avatarEyes.map((eyes) => <button key={eyes} role="radio" aria-checked={agent.appearance.eyes === eyes} className={agent.appearance.eyes === eyes ? "on" : ""} onClick={() => look({ eyes })}>{eyes}</button>)}
-          </div>
-          <SectionTitle title="Office character" />
-          <div className="swatch-grid colors small" role="radiogroup" aria-label="Skin tone">{skinTones.map((skin) => <button key={skin} role="radio" aria-checked={agent.appearance.skin === skin} aria-label={`Skin ${skin}`} className={agent.appearance.skin === skin ? "on" : ""} style={{ background: skin }} onClick={() => look({ skin })} />)}</div>
-          <div className="swatch-grid colors small" role="radiogroup" aria-label="Hair color">{hairColors.map((hair) => <button key={hair} role="radio" aria-checked={agent.appearance.hair === hair} aria-label={`Hair ${hair}`} className={agent.appearance.hair === hair ? "on" : ""} style={{ background: hair }} onClick={() => look({ hair })} />)}</div>
-          <div className="segmented" role="radiogroup" aria-label="Hair style">{hairStyles.map((hairStyle) => <button key={hairStyle} role="radio" aria-checked={agent.appearance.hairStyle === hairStyle} className={agent.appearance.hairStyle === hairStyle ? "on" : ""} onClick={() => look({ hairStyle })}>{hairStyle}</button>)}</div>
-          <div className="swatch-grid colors small" role="radiogroup" aria-label="Trousers">{pantsColors.map((pants) => <button key={pants} role="radio" aria-checked={agent.appearance.pants === pants} aria-label={`Trousers ${pants}`} className={agent.appearance.pants === pants ? "on" : ""} style={{ background: pants }} onClick={() => look({ pants })} />)}</div>
+          <details className="appearance">
+            <summary>Appearance</summary>
+            <div className="swatch-grid shapes" role="radiogroup" aria-label="Icon shape">
+              {avatarShapes.map((shape) => <button key={shape} role="radio" aria-checked={agent.appearance.shape === shape} aria-label={shape} className={agent.appearance.shape === shape ? "on" : ""} onClick={() => look({ shape })}><AgentAvatar appearance={{ ...agent.appearance, shape }} size={28} /></button>)}
+            </div>
+            <div className="swatch-grid colors" role="radiogroup" aria-label="Icon color">
+              {avatarColors.map((color) => <button key={color} role="radio" aria-checked={agent.appearance.color === color} aria-label={color} className={agent.appearance.color === color ? "on" : ""} style={{ background: color }} onClick={() => look({ color })} />)}
+            </div>
+            <div className="segmented" role="radiogroup" aria-label="Eyes">
+              {avatarEyes.map((eyes) => <button key={eyes} role="radio" aria-checked={agent.appearance.eyes === eyes} className={agent.appearance.eyes === eyes ? "on" : ""} onClick={() => look({ eyes })}>{eyes}</button>)}
+            </div>
+            <div className="swatch-grid colors small" role="radiogroup" aria-label="Skin tone">{skinTones.map((skin) => <button key={skin} role="radio" aria-checked={agent.appearance.skin === skin} aria-label={`Skin ${skin}`} className={agent.appearance.skin === skin ? "on" : ""} style={{ background: skin }} onClick={() => look({ skin })} />)}</div>
+            <div className="swatch-grid colors small" role="radiogroup" aria-label="Hair color">{hairColors.map((hair) => <button key={hair} role="radio" aria-checked={agent.appearance.hair === hair} aria-label={`Hair ${hair}`} className={agent.appearance.hair === hair ? "on" : ""} style={{ background: hair }} onClick={() => look({ hair })} />)}</div>
+            <div className="segmented" role="radiogroup" aria-label="Hair style">{hairStyles.map((hairStyle) => <button key={hairStyle} role="radio" aria-checked={agent.appearance.hairStyle === hairStyle} className={agent.appearance.hairStyle === hairStyle ? "on" : ""} onClick={() => look({ hairStyle })}>{hairStyle}</button>)}</div>
+            <div className="swatch-grid colors small" role="radiogroup" aria-label="Trousers">{pantsColors.map((pants) => <button key={pants} role="radio" aria-checked={agent.appearance.pants === pants} aria-label={`Trousers ${pants}`} className={agent.appearance.pants === pants ? "on" : ""} style={{ background: pants }} onClick={() => look({ pants })} />)}</div>
+          </details>
           <button className="button danger full" onClick={() => { if (window.confirm(`Remove ${agent.title} from the company? You can undo this.`)) dispatch({ type: "agent.remove", id: agent.id }); }}><Trash /> Remove agent</button>
         </Tabs.Content>
 
-        <Tabs.Content value="Objectives">
-          <TextField label="Primary objective" value={agent.objective} multiline rows={4} onCommit={(objective) => update({ objective })} />
-          <ListField label="Responsibilities" values={agent.responsibilities} onCommit={(responsibilities) => update({ responsibilities })} />
-          <ListField label="Non-goals" values={agent.nonGoals} onCommit={(nonGoals) => update({ nonGoals })} />
-        </Tabs.Content>
-
         <Tabs.Content value="Instructions">
-          <SectionTitle title="Operating instructions" />
-          <TextField label="Instructions" value={agent.instructions} multiline rows={14} onCommit={(instructions) => update({ instructions })} />
+          <TextField label="Objective" value={agent.objective} multiline rows={3} placeholder="What must be true when this agent's work is done?" onCommit={(objective) => update({ objective })} />
+          <TextField label="Operating instructions" value={agent.instructions} multiline rows={12} placeholder="How this agent works: inputs, steps, and how it reports back." onCommit={(instructions) => update({ instructions })} />
+          <ListField label="Responsibilities" values={agent.responsibilities} placeholder="One per line" onCommit={(responsibilities) => update({ responsibilities })} />
+          <ListField label="Non-goals" values={agent.nonGoals} placeholder="Work this agent must not take on" onCommit={(nonGoals) => update({ nonGoals })} />
+          <ListField label="Guardrails" values={agent.guardrails} placeholder="Rules it must always follow" onCommit={(guardrails) => update({ guardrails })} />
+          <p className="message-strip"><WarningCircle />Regulated roles support internal operational workflows only and do not provide licensed legal, financial, audit, medical, or investment advice.</p>
         </Tabs.Content>
 
         <Tabs.Content value="Skills">
-          <SectionTitle title="Skills" />
-          {state.company.skills.map((skill) => {
+          <SectionTitle title={`Skills · ${agent.skillIds.length} selected`} />
+          {[...state.company.skills].sort((a, b) => Number(agent.skillIds.includes(b.id)) - Number(agent.skillIds.includes(a.id)) || a.name.localeCompare(b.name)).map((skill) => {
             const on = agent.skillIds.includes(skill.id);
             return (
               <label className={`capability-card ${on ? "on" : ""}`} key={skill.id}>
                 <input type="checkbox" checked={on} onChange={(event) => update({ skillIds: event.target.checked ? [...agent.skillIds, skill.id] : agent.skillIds.filter((id) => id !== skill.id) })} />
-                <div><b>{skill.name}</b><small>{skill.workflow.length} steps</small></div>
+                <div><b>{skill.name}</b><small>{skill.description}</small><small>{skill.workflow.length} steps</small></div>
               </label>
             );
           })}
-        </Tabs.Content>
-
-        <Tabs.Content value="Tools">
-          <SectionTitle title="Tool access" />
+          <SectionTitle title={`Tools · ${agent.toolIds.length} allowed`} />
           {state.company.tools.map((tool) => (
             <label className="toggle-row" key={tool.id}>
-              <div><b>{tool.name}</b><small>{tool.command ? "MCP stdio" : tool.url ? "MCP HTTP" : tool.transport} · approval {tool.approval === "writes" ? "before writes" : tool.approval}{tool.enabled ? "" : " · disabled"}</small></div>
+              <div className="tool-line"><ToolLogo id={tool.id} name={tool.name} /><span><b>{tool.name}</b><small>{tool.command ? "MCP stdio" : tool.url ? "MCP HTTP" : tool.transport} · approval {tool.approval === "writes" ? "before writes" : tool.approval}{tool.enabled ? "" : " · disabled"}</small></span></div>
               <input type="checkbox" checked={agent.toolIds.includes(tool.id)} onChange={(event) => update({ toolIds: event.target.checked ? [...agent.toolIds, tool.id] : agent.toolIds.filter((id) => id !== tool.id) })} />
             </label>
           ))}
         </Tabs.Content>
 
-        <Tabs.Content value="Memory">
-          <SectionTitle title="Memory policy" />
+        <Tabs.Content value="Model">
+          <SectionTitle title="Model" />
+          <label>Provider<select value={agent.model.provider} onChange={(event) => { const provider = event.target.value as ProviderId; update({ model: { ...agent.model, provider, model: providerModels[provider] } }); }}><option value="gemini">Gemini</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI</option></select></label>
+          <ModelField agent={agent} update={update} />
+          <div className="two-fields">
+            <NumberField label="Temperature" value={agent.model.temperature} min={0} max={2} step={0.1} onCommit={(temperature) => update({ model: { ...agent.model, temperature } })} />
+            <NumberField label="Max output tokens" value={agent.model.maxTokens} min={256} step={256} onCommit={(maxTokens) => update({ model: { ...agent.model, maxTokens } })} />
+          </div>
+          <SectionTitle title="Memory" />
           <label className="toggle-row"><div><b>Working memory</b></div><input type="checkbox" checked={agent.memory.working} onChange={(event) => update({ memory: { ...agent.memory, working: event.target.checked } })} /></label>
           <label className="toggle-row"><div><b>Project memory</b></div><input type="checkbox" checked={agent.memory.project} onChange={(event) => update({ memory: { ...agent.memory, project: event.target.checked } })} /></label>
           <label className="toggle-row"><div><b>Redact secrets</b></div><input type="checkbox" checked={agent.memory.redactSecrets} onChange={(event) => update({ memory: { ...agent.memory, redactSecrets: event.target.checked } })} /></label>
           <NumberField label="Retention (days)" value={agent.memory.retentionDays} min={0} max={3650} onCommit={(retentionDays) => update({ memory: { ...agent.memory, retentionDays } })} />
         </Tabs.Content>
 
-        <Tabs.Content value="Guardrails">
-          <ListField label="Guardrails" values={agent.guardrails} onCommit={(guardrails) => update({ guardrails })} />
-          <p className="message-strip"><WarningCircle />Regulated roles support internal operational workflows only and do not provide licensed legal, financial, audit, medical, or investment advice.</p>
+        <Tabs.Content value="Evals">
+          <ListField label="Evaluation cases" values={agent.evaluations} placeholder={"One case per line, for example:\nGiven a vague brief, asks one clarifying question first"} onCommit={(evaluations) => update({ evaluations })} />
         </Tabs.Content>
 
-        <Tabs.Content value="Models">
-          <SectionTitle title="Model policy" />
-          <label>Provider<select value={agent.model.provider} onChange={(event) => { const provider = event.target.value as AgentSpec["model"]["provider"]; update({ model: { ...agent.model, provider, model: provider === "openai" ? "gpt-5.2" : "claude-sonnet-4-5" } }); }}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
-          <TextField label="Model" value={agent.model.model} onCommit={(model) => update({ model: { ...agent.model, model } })} />
-          <div className="two-fields">
-            <NumberField label="Temperature" value={agent.model.temperature} min={0} max={2} step={0.1} onCommit={(temperature) => update({ model: { ...agent.model, temperature } })} />
-            <NumberField label="Max output tokens" value={agent.model.maxTokens} min={256} step={256} onCommit={(maxTokens) => update({ model: { ...agent.model, maxTokens } })} />
-          </div>
-        </Tabs.Content>
-
-        <Tabs.Content value="Evaluations">
-          <SectionTitle title="Behavior evaluations" />
-          <ListField label="Evaluation cases" values={agent.evaluations} onCommit={(evaluations) => update({ evaluations })} />
-        </Tabs.Content>
-
-        <Tabs.Content value="Compatibility">
+        <Tabs.Content value="Export">
           <CompatibilityPanel agent={agent} />
-        </Tabs.Content>
-
-        <Tabs.Content value="Manifest">
           <ManifestEditor value={agent} schema={agentSchema} onApply={(next) => update(next as Partial<AgentSpec>)} lockedKeys={["id"]} />
         </Tabs.Content>
       </div>
@@ -312,7 +363,7 @@ function TeamEditor({ team }: { team: TeamSpec }) {
 
 /* ---------- Mission inspector ---------- */
 
-function MissionInspector({ mission, token, paired, onRunMission }: { mission: MissionSpec } & InspectorProps) {
+function MissionInspector({ mission, token, onRunMission }: { mission: MissionSpec } & InspectorProps) {
   const { state, dispatch } = useStudio();
   const [error, setError] = useState("");
   const traces = state.traces.filter((event) => event.missionId === mission.id);
@@ -337,7 +388,7 @@ function MissionInspector({ mission, token, paired, onRunMission }: { mission: M
         </dl>
       </div>
       <div className="mission-actions">
-        {(mission.status === "draft" || mission.status === "failed" || mission.status === "cancelled") && <button className="button primary" onClick={() => onRunMission(mission)}><Play /> {paired ? "Run mission" : "Pair runner to run"}</button>}
+        {(mission.status === "draft" || mission.status === "failed" || mission.status === "cancelled") && <button className="button primary" onClick={() => onRunMission(mission)}><Play /> Run mission</button>}
         {mission.status === "waiting" && pendingApproval && <><button className="button primary" onClick={() => act("approve")}><CheckCircle /> Approve</button><button className="button" onClick={() => act("reject")}><Prohibit /> Reject</button></>}
         {(mission.status === "running" || mission.status === "queued" || mission.status === "waiting") && <button className="button" onClick={() => act("cancel")}><Stop /> Cancel</button>}
         <button className="icon-button" aria-label="Delete mission" onClick={() => dispatch({ type: "mission.remove", id: mission.id })}><Trash /></button>

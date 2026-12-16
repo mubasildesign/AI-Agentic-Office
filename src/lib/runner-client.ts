@@ -7,7 +7,7 @@ export interface RunnerHealth {
   ok: boolean;
   version: string;
   paired: boolean;
-  providers: { openai: boolean; anthropic: boolean };
+  providers: { gemini?: boolean; openai: boolean; anthropic: boolean };
 }
 
 export function runnerToken() {

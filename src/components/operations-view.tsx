@@ -32,7 +32,7 @@ function Overview({ onNewMission }: { onNewMission: () => void }) {
     ["Every agent has boundaries", company.agents.every((agent) => agent.nonGoals.length || agent.guardrails.length)],
     ["Every team has a supervisor", company.teams.every((team) => company.agents.some((agent) => agent.id === team.leadAgentId))],
     ["Tool access is declared per agent", true],
-    ["Provider keys stay in the runner", true],
+    ["Provider keys stay in Settings, not in the company", true],
   ] as const;
 
   return (
