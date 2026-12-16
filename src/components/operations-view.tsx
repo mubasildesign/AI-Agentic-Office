@@ -8,7 +8,7 @@ import { useStudio } from "@/lib/studio-store";
 import { departmentColors, departmentNames, newTeam } from "@/lib/seed";
 import { departmentZones } from "@/lib/office-layout";
 import { validateCompany } from "@/lib/schema";
-import type { DepartmentId, MissionSpec } from "@/lib/studio-types";
+import { missionAssigneeLabel, type DepartmentId, type MissionSpec } from "@/lib/studio-types";
 
 interface Props { onNewMission: () => void; onAddAgent: () => void; onRunMission: (mission: MissionSpec) => void }
 
@@ -201,7 +201,7 @@ function Missions({ onNewMission, onRunMission }: { onNewMission: () => void; on
   const { company } = state;
   const [tab, setTab] = useState<MissionTab>("all");
   const [view, setView] = useState<ViewMode>("list");
-  const assignee = (mission: MissionSpec) => mission.assigneeType === "team" ? company.teams.find((team) => team.id === mission.assigneeId)?.name : company.agents.find((agent) => agent.id === mission.assigneeId)?.title;
+  const assignee = (mission: MissionSpec) => missionAssigneeLabel(company, mission);
   const inTab = (mission: MissionSpec, id: MissionTab) => id === "all" || (id === "draft" && mission.status === "draft") || (id === "active" && activeStates.includes(mission.status)) || (id === "done" && ["completed", "failed", "cancelled"].includes(mission.status));
   const tabs: Array<{ id: MissionTab; label: string; count: number }> = (["all", "draft", "active", "done"] as const).map((id) => ({ id, label: { all: "All", draft: "Drafts", active: "Active", done: "Finished" }[id], count: company.missions.filter((mission) => inTab(mission, id)).length }));
   const missions = company.missions.filter((mission) => inTab(mission, tab));

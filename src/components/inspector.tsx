@@ -14,7 +14,7 @@ import { compatibility } from "@/lib/exporter";
 import { agentSchema, teamSchema } from "@/lib/schema";
 import { departmentNames } from "@/lib/seed";
 import { departmentZones, freeDeskIn } from "@/lib/office-layout";
-import type { AgentAppearance, AgentSpec, HostTarget, MissionSpec, TeamSpec } from "@/lib/studio-types";
+import { missionAssigneeLabel, type AgentAppearance, type AgentSpec, type HostTarget, type MissionSpec, type TeamSpec } from "@/lib/studio-types";
 
 interface InspectorProps { onRunMission: (mission: MissionSpec) => void }
 
@@ -368,7 +368,7 @@ function MissionInspector({ mission, onRunMission }: { mission: MissionSpec } & 
   const traces = state.traces.filter((event) => event.missionId === mission.id);
   const artifacts = traces.filter((event) => event.type === "artifact.created");
   const pendingApproval = [...traces].reverse().find((event) => event.type === "approval.required");
-  const owner = mission.assigneeType === "team" ? state.company.teams.find((team) => team.id === mission.assigneeId)?.name : state.company.agents.find((agent) => agent.id === mission.assigneeId)?.title;
+  const owner = missionAssigneeLabel(state.company, mission);
 
   function act(action: "approve" | "reject" | "cancel") {
     dispatch({ type: "mission.status", id: mission.id, status: action === "approve" ? "running" : "cancelled" });
@@ -381,7 +381,7 @@ function MissionInspector({ mission, onRunMission }: { mission: MissionSpec } & 
         <span className={`status-badge ${mission.status}`}>{mission.status}</span>
         <p>{mission.objective}</p>
         <dl className="definition-list">
-          <div><dt>Owner</dt><dd>{owner ?? "Unassigned"} ({mission.assigneeType})</dd></div>
+          <div><dt>Assigned</dt><dd>{owner}</dd></div>
           <div><dt>Budget</dt><dd>{mission.budget.maxTokens.toLocaleString()} tokens</dd></div>
           <div><dt>Expected artifacts</dt><dd>{mission.artifacts.join(", ") || "None listed"}</dd></div>
         </dl>

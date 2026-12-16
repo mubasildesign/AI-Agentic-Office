@@ -243,13 +243,32 @@ function MissionDialog({ open, onOpenChange, onRun }: { open: boolean; onOpenCha
   const [context, setContext] = useState("");
   const [artifacts, setArtifacts] = useState("Final recommendation");
   const [budget, setBudget] = useState(60000);
-  const defaultAssignee = state.selection?.kind === "agent" || state.selection?.kind === "team" ? `${state.selection.kind}:${state.selection.id}` : state.company.teams[0] ? `team:${state.company.teams[0].id}` : state.company.agents[0] ? `agent:${state.company.agents[0].id}` : "";
-  const [assignee, setAssignee] = useState(defaultAssignee);
+  const selectedAgent = state.selection?.kind === "agent" ? state.selection.id : "";
+  const [mode, setMode] = useState<"team" | "agents">(selectedAgent || !state.company.teams.length ? "agents" : "team");
+  const [teamId, setTeamId] = useState(state.selection?.kind === "team" ? state.selection.id : state.company.teams[0]?.id ?? "");
+  const [agentIds, setAgentIds] = useState<string[]>(selectedAgent ? [selectedAgent] : []);
+  const ready = mode === "team" ? Boolean(teamId) : agentIds.length > 0;
+
+  function toggleAgent(id: string) {
+    setAgentIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
 
   function create(run: boolean) {
-    const [assigneeType, assigneeId] = assignee.split(":") as ["agent" | "team", string];
     const now = new Date().toISOString();
-    const mission: MissionSpec = { id: crypto.randomUUID(), title: title.trim() || "Untitled mission", objective: objective.trim(), assigneeType, assigneeId, context, artifacts: artifacts.split("\n").map((item) => item.trim()).filter(Boolean), budget: { maxTokens: budget }, status: "draft", createdAt: now, updatedAt: now };
+    const mission: MissionSpec = {
+      id: crypto.randomUUID(),
+      title: title.trim() || "Untitled mission",
+      objective: objective.trim(),
+      assigneeType: mode === "team" ? "team" : "agent",
+      assigneeId: mode === "team" ? teamId : agentIds[0],
+      assigneeIds: mode === "team" ? [] : agentIds,
+      context,
+      artifacts: artifacts.split("\n").map((item) => item.trim()).filter(Boolean),
+      budget: { maxTokens: budget },
+      status: "draft",
+      createdAt: now,
+      updatedAt: now,
+    };
     dispatch({ type: "mission.add", mission });
     onOpenChange(false);
     setTitle(""); setObjective(""); setContext("");
@@ -264,20 +283,35 @@ function MissionDialog({ open, onOpenChange, onRun }: { open: boolean; onOpenCha
           <header className="dialog-head"><Dialog.Title>New mission</Dialog.Title><Dialog.Close className="icon-button ghost" aria-label="Close"><X /></Dialog.Close></header>
           <label>Title<input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Prepare our Q1 product launch" /></label>
           <label>Objective<textarea rows={3} value={objective} onChange={(event) => setObjective(event.target.value)} placeholder="What must be true when the work is done?" /></label>
-          <label>Assign to
-            <select value={assignee} onChange={(event) => setAssignee(event.target.value)}>
-              <optgroup label="Teams">{state.company.teams.map((team) => <option key={team.id} value={`team:${team.id}`}>{team.name}</option>)}</optgroup>
-              <optgroup label="Agents">{state.company.agents.map((agent) => <option key={agent.id} value={`agent:${agent.id}`}>{agent.title} · {agent.name}</option>)}</optgroup>
-            </select>
-          </label>
+          <div className="assign-field">
+            <span>Assign to</span>
+            <div className="chip-row" role="group" aria-label="Assignment type">
+              <button type="button" className={`choice-chip${mode === "team" ? " on" : ""}`} aria-pressed={mode === "team"} onClick={() => setMode("team")}>Team</button>
+              <button type="button" className={`choice-chip${mode === "agents" ? " on" : ""}`} aria-pressed={mode === "agents"} onClick={() => setMode("agents")}>Agents</button>
+            </div>
+            {mode === "team" ? (
+              <select aria-label="Team" value={teamId} onChange={(event) => setTeamId(event.target.value)}>
+                {state.company.teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+              </select>
+            ) : (
+              <div className="assignee-list" role="group" aria-label="Agents">
+                {state.company.agents.map((agent) => (
+                  <label key={agent.id}>
+                    <input type="checkbox" checked={agentIds.includes(agent.id)} onChange={() => toggleAgent(agent.id)} />
+                    <span>{agent.title} · {agent.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
           <label>Context<textarea rows={2} value={context} onChange={(event) => setContext(event.target.value)} placeholder="Evidence, constraints, links" /></label>
           <div className="two-fields">
             <label>Artifacts<textarea rows={2} value={artifacts} onChange={(event) => setArtifacts(event.target.value)} /></label>
             <label>Token budget<input type="number" min={1000} step={1000} value={budget} onChange={(event) => setBudget(Number(event.target.value) || 1000)} /></label>
           </div>
           <div className="dialog-actions">
-            <button className="button" disabled={!objective.trim() || !assignee} onClick={() => create(false)}>Save draft</button>
-            <button className="button primary" disabled={!objective.trim() || !assignee} onClick={() => create(true)}><Play /> Start mission</button>
+            <button className="button" disabled={!objective.trim() || !ready} onClick={() => create(false)}>Save draft</button>
+            <button className="button primary" disabled={!objective.trim() || !ready} onClick={() => create(true)}><Play /> Start mission</button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

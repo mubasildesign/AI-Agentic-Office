@@ -8,7 +8,7 @@ import { useStudio } from "@/lib/studio-store";
 import { WORLD_H, WORLD_W, TILE, departmentZones, freeDeskIn, zones } from "@/lib/office-layout";
 import { departmentNames, newTeam, roleRank } from "@/lib/seed";
 import { effectFor, statesAt } from "@/lib/trace-replay";
-import type { AgentSpec, DepartmentId, MissionSpec } from "@/lib/studio-types";
+import { assignedAgentIds, missionAssigneeLabel, type AgentSpec, type DepartmentId, type MissionSpec } from "@/lib/studio-types";
 
 const statusPriority: MissionSpec["status"][] = ["running", "waiting", "queued", "draft", "failed", "completed", "cancelled"];
 const keyDepartments: DepartmentId[] = ["executive", "product", "engineering", "revenue", "operations"];
@@ -63,10 +63,11 @@ export function OfficeView({ onNewMission, onRunMission }: OfficeProps) {
   const missionByAgent = useMemo(() => {
     const map = new Map<string, MissionSpec["status"]>();
     for (const mission of company.missions) {
-      const agentId = mission.assigneeType === "agent" ? mission.assigneeId : company.teams.find((team) => team.id === mission.assigneeId)?.leadAgentId;
-      if (!agentId) continue;
-      const current = map.get(agentId);
-      if (!current || statusPriority.indexOf(mission.status) < statusPriority.indexOf(current)) map.set(agentId, mission.status);
+      const agentIds = mission.assigneeType === "agent" ? assignedAgentIds(mission) : [company.teams.find((team) => team.id === mission.assigneeId)?.leadAgentId].filter((id): id is string => Boolean(id));
+      for (const agentId of agentIds) {
+        const current = map.get(agentId);
+        if (!current || statusPriority.indexOf(mission.status) < statusPriority.indexOf(current)) map.set(agentId, mission.status);
+      }
     }
     return map;
   }, [company.missions, company.teams]);
@@ -318,8 +319,7 @@ function MissionTray({ onNewMission, onRunMission, setAnnouncement }: { onNewMis
   const open = company.missions.filter((mission) => !["completed", "cancelled"].includes(mission.status)).slice(0, 8);
 
   function assigneeName(mission: MissionSpec) {
-    if (mission.assigneeType === "team") return company.teams.find((team) => team.id === mission.assigneeId)?.name ?? "Unassigned";
-    return company.agents.find((agent) => agent.id === mission.assigneeId)?.title ?? "Unassigned";
+    return missionAssigneeLabel(company, mission);
   }
 
   function targetAt(x: number, y: number) {
