@@ -7,6 +7,7 @@ import { allDeskSeats, blockers, findPath, meetingSeats, walkable } from "../src
 import { buildPackage, compatibility, importPackage, packageOptions, readPackage } from "../src/lib/exporter";
 import { initialStudioState, reducer, type StudioState } from "../src/lib/studio-store";
 import { statesAt } from "../src/lib/trace-replay";
+import { agentSystemPrompt, groupTurns, recentTurns, threadTitle } from "../src/lib/agent-chat";
 import { assignedAgentIds, type TraceEvent } from "../src/lib/studio-types";
 
 const roles = ["CEO", "COO", "CFO", "CPO", "CTO", "CMO", "Chief of Staff", "Product Manager", "Product Designer", "UX Researcher", "Tech Lead", "Frontend Engineer", "Backend Engineer", "QA Engineer", "Growth Lead", "Sales Lead", "Customer Success Lead", "People Lead", "Operations Manager"];
@@ -216,6 +217,32 @@ test("a mission can keep several agents", () => {
   assert.deepEqual(migrated.missions[0].assigneeIds, ["ceo"]);
   const several = migrateCompany({ ...company, missions: [{ ...company.missions[0], assigneeIds: ["ceo", "cto", "cpo"] }] });
   assert.deepEqual(assignedAgentIds(several.missions[0]), ["ceo", "cto", "cpo"]);
+});
+
+test("a chat prompt is the chosen agent and a saved thread has no key", () => {
+  const company = startupCompany();
+  const cto = company.agents.find((agent) => agent.id === "cto")!;
+  const cpo = company.agents.find((agent) => agent.id === "cpo")!;
+  const secret = "sk-live-should-stay-out";
+  const prompt = agentSystemPrompt(cto, company);
+  const skill = company.skills.find((item) => item.id === cto.skillIds[0])!;
+  assert.match(prompt, new RegExp(cto.title));
+  assert.match(prompt, new RegExp(cto.objective.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(prompt, new RegExp(skill.workflow[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.equal(prompt.includes(cpo.objective), false);
+  assert.equal(prompt.includes(secret), false);
+  const messages = recentTurns([{ id: "1", role: "user", content: "Sketch the system boundary", createdAt: company.updatedAt }]).map((turn, index) => ({ id: String(index), ...turn, createdAt: company.updatedAt }));
+  const thread = { id: "chat-1", companyId: company.id, agentId: "cto", title: threadTitle(messages), messages, updatedAt: company.updatedAt, needsKey: false };
+  assert.equal(thread.title, "Sketch the system boundary");
+  assert.deepEqual(groupTurns("cto", [{ id: "1", role: "user", content: "Plan the launch", createdAt: "t" }, { id: "2", role: "assistant", agentId: "cpo", content: "Start with the customer.", createdAt: "t" }], { cpo: "CPO" }), [{ role: "user", content: "Plan the launch" }, { role: "user", content: "CPO: Start with the customer." }]);
+  assert.equal(JSON.stringify(thread).includes(secret), false);
+  assert.equal(JSON.stringify(company).includes(secret), false);
+  const edited = reducer(ready(company), { type: "company.update", patch: { description: "Noted" } });
+  const opened = reducer(edited, { type: "chat.open", agentId: "cto" });
+  assert.equal(opened.section, "chat");
+  assert.equal(opened.chatAgentId, "cto");
+  assert.equal(opened.selection, null);
+  assert.equal(opened.past.length, edited.past.length);
 });
 
 test("tool access and deployment options change what an export contains", async () => {
