@@ -7,7 +7,7 @@ import { allDeskSeats, blockers, findPath, meetingSeats, walkable } from "../src
 import { buildPackage, compatibility, importPackage, packageOptions, readPackage } from "../src/lib/exporter";
 import { initialStudioState, reducer, type StudioState } from "../src/lib/studio-store";
 import { statesAt } from "../src/lib/trace-replay";
-import type { TraceEvent } from "../src/lib/studio-types";
+import { assignedAgentIds, type TraceEvent } from "../src/lib/studio-types";
 
 const roles = ["CEO", "COO", "CFO", "CPO", "CTO", "CMO", "Chief of Staff", "Product Manager", "Product Designer", "UX Researcher", "Tech Lead", "Frontend Engineer", "Backend Engineer", "QA Engineer", "Growth Lead", "Sales Lead", "Customer Success Lead", "People Lead", "Operations Manager"];
 
@@ -207,6 +207,15 @@ test("gemini 3.5 flash is preferred and other models from the api follow it", ()
   assert.equal(modelUnavailable(404, "models/gemini-3.5-flash is not found"), true);
   assert.equal(modelUnavailable(401, "API key not valid"), false);
   assert.equal(modelUnavailable(429, "quota exceeded"), false);
+});
+
+test("a mission can keep several agents", () => {
+  const company = startupCompany();
+  company.missions = [{ id: "m1", title: "Plan", objective: "Plan", assigneeType: "agent", assigneeId: "ceo", context: "", artifacts: [], budget: { maxTokens: 1000 }, status: "draft", createdAt: company.updatedAt, updatedAt: company.updatedAt }];
+  const migrated = migrateCompany(company);
+  assert.deepEqual(migrated.missions[0].assigneeIds, ["ceo"]);
+  const several = migrateCompany({ ...company, missions: [{ ...company.missions[0], assigneeIds: ["ceo", "cto", "cpo"] }] });
+  assert.deepEqual(assignedAgentIds(several.missions[0]), ["ceo", "cto", "cpo"]);
 });
 
 test("tool access and deployment options change what an export contains", async () => {
