@@ -228,7 +228,9 @@ test("a chat prompt is the chosen agent and a saved thread has no key", () => {
   const skill = company.skills.find((item) => item.id === cto.skillIds[0])!;
   assert.match(prompt, new RegExp(cto.title));
   assert.match(prompt, new RegExp(cto.objective.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  assert.match(prompt, new RegExp(skill.workflow[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(prompt, new RegExp(skill.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(prompt, /Talk naturally/);
+  assert.equal(/Deliver the artifact/.test(prompt), false);
   assert.equal(prompt.includes(cpo.objective), false);
   assert.equal(prompt.includes(secret), false);
   const messages = recentTurns([{ id: "1", role: "user", content: "Sketch the system boundary", createdAt: company.updatedAt }]).map((turn, index) => ({ id: String(index), ...turn, createdAt: company.updatedAt }));
