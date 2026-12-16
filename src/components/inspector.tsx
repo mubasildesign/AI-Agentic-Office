@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Circle, CheckCircle, Copy, DownloadSimple, Play, Prohibit, Stop, Trash, WarningCircle, X } from "@phosphor-icons/react";
+import { ArrowRight, ChatCircle, Circle, CheckCircle, Copy, DownloadSimple, Play, Prohibit, Stop, Trash, WarningCircle, X } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { AgentAvatar } from "./agent-avatar";
@@ -141,7 +141,10 @@ function AgentEditor({ agent }: { agent: AgentSpec }) {
     <Tabs.Root value={tab} onValueChange={(value) => setTab(value as AgentTab)} className="inspector-tabs">
       <div className="agent-status">
         <Tag tone={blocked ? "critical" : done === checks.length ? "success" : "warning"}>{blocked ? "Not exportable" : `${done} of ${checks.length} ready`}</Tag>
-        <span className="saved-note">Saved</span>
+        <span className="agent-status-actions">
+          <button className="button small" type="button" onClick={() => dispatch({ type: "chat.open", agentId: agent.id })}><ChatCircle />Chat</button>
+          <span className="saved-note">Saved</span>
+        </span>
       </div>
       <Tabs.List aria-label="Agent configuration">
         {agentTabs.map((item) => {

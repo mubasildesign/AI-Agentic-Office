@@ -1,9 +1,10 @@
 "use client";
 
-import { ArrowUUpLeft, ArrowUUpRight, Buildings, CaretDown, CheckCircle, CloudArrowUp, Cube, DownloadSimple, FileArrowUp, Gear, Graph, MagnifyingGlass, Play, Plus, Pulse, Robot, SidebarSimple, SquaresFour, Users, WarningCircle, Wrench, X } from "@phosphor-icons/react";
+import { ArrowUUpLeft, ArrowUUpRight, Buildings, CaretDown, ChatCircle, CheckCircle, CloudArrowUp, Cube, DownloadSimple, FileArrowUp, Gear, Graph, MagnifyingGlass, Play, Plus, Pulse, Robot, SidebarSimple, SquaresFour, Users, WarningCircle, Wrench, X } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { ChatView } from "./chat-view";
 import { CommandPalette, type PaletteCommand } from "./command-palette";
 import { Inspector } from "./inspector";
 import { OfficeView } from "./office-view";
@@ -26,7 +27,7 @@ import type { HostTarget, MissionSpec, TraceEvent } from "@/lib/studio-types";
 type NavItem = { id: Section | "office"; label: string; icon: typeof SquaresFour };
 const navGroups: Array<{ label?: string; items: NavItem[] }> = [
   { items: [{ id: "overview", label: "Company", icon: SquaresFour }, { id: "office", label: "2D office", icon: Buildings }] },
-  { label: "Work", items: [{ id: "missions", label: "Missions", icon: Play }, { id: "agents", label: "Agents", icon: Robot }, { id: "teams", label: "Teams", icon: Users }] },
+  { label: "Work", items: [{ id: "missions", label: "Missions", icon: Play }, { id: "chat", label: "Chat", icon: ChatCircle }, { id: "agents", label: "Agents", icon: Robot }, { id: "teams", label: "Teams", icon: Users }] },
   { label: "Manage", items: [{ id: "tools", label: "Tools", icon: Wrench }, { id: "deployments", label: "Deployments", icon: CloudArrowUp }, { id: "activity", label: "Activity", icon: Pulse }, { id: "settings", label: "Settings", icon: Gear }] },
 ];
 
@@ -161,7 +162,8 @@ function StudioShell() {
           <div className="work-area" id="workspace">
             {state.view === "office"
               ? <OfficeView onNewMission={() => setMissionOpen(true)} onRunMission={runMission} />
-              : state.section === "tools" ? <ToolsView />
+              : state.section === "chat" ? <ChatView />
+                : state.section === "tools" ? <ToolsView />
                 : state.section === "deployments" ? <DeploymentsView />
                   : state.section === "activity" ? <ActivityView />
                     : state.section === "settings" ? <SettingsView />
