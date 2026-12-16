@@ -482,7 +482,12 @@ kbd { font-family: var(--font-mono); font-size: 11px; border: 1px solid var(--li
 .chat-row { display: flex; align-items: flex-end; gap: 10px; max-width: min(560px, 88%); }
 .chat-row.user { align-self: flex-end; }
 .chat-row.assistant { align-self: flex-start; }
+.chat-row.named { align-items: flex-start; }
+.chat-row.named .agent-blob { margin-top: 8px; }
 .chat-bubble { padding: 11px 14px; }
+.chat-sender { display: flex; align-items: baseline; gap: 6px; margin: 0 0 4px; line-height: 1.2; }
+.chat-sender b { color: var(--agent); font-size: 13px; font-weight: 600; }
+.chat-sender span { color: var(--muted); font-size: 12px; font-weight: 500; }
 .chat-bubble p { margin: 0; white-space: pre-wrap; line-height: 1.45; }
 .chat-bubble.user { background: var(--ink); color: var(--on-ink); border-radius: 20px 20px 6px 20px; box-shadow: 0 8px 22px rgba(0, 0, 0, .1); }
 .chat-bubble.assistant { background: color-mix(in srgb, var(--agent) 18%, var(--surface)); color: var(--ink); border: 1px solid color-mix(in srgb, var(--agent) 32%, var(--line)); border-radius: 6px 20px 20px 20px; }
