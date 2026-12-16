@@ -467,6 +467,7 @@ export function ChatView() {
           </div>
         </header>
         <div className="chat-log" ref={log}>
+          <div className="chat-thread">
           {ready && !open && !pending && (
             <div className="chat-empty">
               <AgentAvatar appearance={agent.appearance} size={64} state={agent.state} />
@@ -505,6 +506,7 @@ export function ChatView() {
             );
           })()}
           {faultHere && <p className="chat-error" role="alert">{fault.text}</p>}
+          </div>
         </div>
         <div className="chat-dock">
           {open?.needsKey && (
