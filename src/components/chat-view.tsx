@@ -313,9 +313,7 @@ export function ChatView() {
         outputs: ["A direct answer"],
         boundaries: ["Do not invent evidence"],
       };
-      const skills = existing ? state.company.skills : [...state.company.skills, skill];
-      const skillIds = agent.skillIds.includes(skill.id) ? agent.skillIds : [...agent.skillIds, skill.id];
-      dispatch({ type: "company.update", patch: { skills, agents: state.company.agents.map((item) => (item.id === agent.id ? { ...item, skillIds } : item)) } });
+      dispatch({ type: "skill.assign", agentId: agent.id, skill });
       setSavedNote(`Added ${skill.name}. This agent uses it everywhere.`);
     } else {
       const block = [text, ...files.map((file) => `Reference: ${file.name}\n${file.text}`)].filter(Boolean).join("\n\n");

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef } from "react";
 import { loadActiveCompany, saveCompany } from "./db";
-import type { AgentSpec, AgentState, CompanySpec, DeploymentProfile, MissionSpec, TeamSpec, ToolProfile, TraceEvent } from "./studio-types";
+import type { AgentSpec, AgentState, CompanySpec, DeploymentProfile, MissionSpec, SkillSpec, TeamSpec, ToolProfile, TraceEvent } from "./studio-types";
 
 export type Selection = { kind: "agent" | "team" | "mission"; id: string } | null;
 export type Section = "overview" | "agents" | "teams" | "missions" | "chat" | "tools" | "deployments" | "activity" | "settings";
@@ -35,6 +35,7 @@ export type Action =
   | { type: "chat.open"; agentId: string }
   | { type: "agent.add"; agent: AgentSpec }
   | { type: "agent.update"; id: string; patch: Partial<AgentSpec> }
+  | { type: "skill.assign"; agentId: string; skill: SkillSpec }
   | { type: "agent.remove"; id: string }
   | { type: "agent.seat"; id: string; seat: string; department: AgentSpec["department"] }
   | { type: "team.add"; team: TeamSpec }
@@ -123,6 +124,10 @@ export function reducer(state: StudioState, action: Action): StudioState {
     case "chat.open": return { ...state, section: "chat", view: "operations", selection: null, chatAgentId: action.agentId };
     case "agent.add": return commit(state, { ...state.company, agents: [...state.company.agents, action.agent] }, { kind: "agent", id: action.agent.id });
     case "agent.update": return commit(state, withAgents(state.company, (agent) => (agent.id === action.id ? { ...agent, ...action.patch } : agent)));
+    case "skill.assign": {
+      const skills = state.company.skills.some((skill) => skill.id === action.skill.id) ? state.company.skills : [...state.company.skills, action.skill];
+      return commit(state, withAgents({ ...state.company, skills }, (agent) => (agent.id === action.agentId && !agent.skillIds.includes(action.skill.id) ? { ...agent, skillIds: [...agent.skillIds, action.skill.id] } : agent)));
+    }
     case "agent.remove": return {
       ...commit(state, {
         ...state.company,
