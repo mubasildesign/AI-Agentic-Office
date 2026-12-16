@@ -1,8 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
-import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
 import { WebSocketServer, type WebSocket } from "ws";
+import { complete } from "../src/lib/complete";
 import type { AgentSpec, CompanySpec, MissionSpec, TraceEvent } from "../src/lib/studio-types";
 
 const PORT = Number(process.env.AI_OFFICE_RUNNER_PORT ?? 4317);
@@ -47,16 +46,7 @@ function systemPrompt(agent: AgentSpec, company: CompanySpec) {
 }
 
 async function runAgent(agent: AgentSpec, company: CompanySpec, input: string): Promise<{ text: string; tokens: number }> {
-  if (agent.model.provider === "openai") {
-    if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is not configured in the runner environment");
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    const result = await client.responses.create({ model: agent.model.model, instructions: systemPrompt(agent, company), input, max_output_tokens: agent.model.maxTokens });
-    return { text: result.output_text, tokens: result.usage?.total_tokens ?? 0 };
-  }
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not configured in the runner environment");
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const result = await client.messages.create({ model: agent.model.model, system: systemPrompt(agent, company), max_tokens: Math.min(agent.model.maxTokens, 16000), messages: [{ role: "user", content: input }] });
-  return { text: result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n"), tokens: (result.usage?.input_tokens ?? 0) + (result.usage?.output_tokens ?? 0) };
+  return complete({ provider: agent.model.provider, model: agent.model.model, system: systemPrompt(agent, company), user: input, maxTokens: agent.model.maxTokens, temperature: agent.model.temperature });
 }
 
 class MissionCancelled extends Error {}
@@ -113,7 +103,7 @@ const server = createServer(async (request, response) => {
   if (request.method === "OPTIONS") { response.statusCode = 204; response.end(); return; }
   const url = new URL(request.url ?? "/", `http://${request.headers.host}`);
   if (request.method === "GET" && url.pathname === "/v1/health") {
-    json(response, 200, { ok: true, version: "1.1.0", paired: authorized(request), providers: { openai: Boolean(process.env.OPENAI_API_KEY), anthropic: Boolean(process.env.ANTHROPIC_API_KEY) } }); return;
+    json(response, 200, { ok: true, version: "1.1.0", paired: authorized(request), providers: { gemini: Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY), openai: Boolean(process.env.OPENAI_API_KEY), anthropic: Boolean(process.env.ANTHROPIC_API_KEY) } }); return;
   }
   if (request.method === "POST" && url.pathname === "/v1/pair") {
     const value = await body(request);
@@ -122,7 +112,7 @@ const server = createServer(async (request, response) => {
   }
   if (!authorized(request)) { json(response, 401, { error: "Pair with the local runner first" }); return; }
   if (request.method === "GET" && url.pathname === "/v1/capabilities") {
-    json(response, 200, { providers: [process.env.OPENAI_API_KEY && "openai", process.env.ANTHROPIC_API_KEY && "anthropic"].filter(Boolean), transports: ["mcp-stdio", "mcp-http"], approvals: true, traces: true }); return;
+    json(response, 200, { providers: [process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY ? "gemini" : "", process.env.OPENAI_API_KEY && "openai", process.env.ANTHROPIC_API_KEY && "anthropic"].filter(Boolean), transports: ["mcp-stdio", "mcp-http"], approvals: true, traces: true }); return;
   }
   if (request.method === "POST" && url.pathname === "/v1/validate") {
     const { company } = await body(request) as { company: CompanySpec };
@@ -134,7 +124,8 @@ const server = createServer(async (request, response) => {
     const missionTeam = company.teams.find((team) => team.id === mission.assigneeId);
     const participants = missionTeam ? [missionTeam.leadAgentId, ...missionTeam.memberAgentIds.slice(0, 5)] : [mission.assigneeId];
     const requiredProviders = new Set(company.agents.filter((agent) => participants.includes(agent.id)).map((agent) => agent.model.provider));
-    if (requiredProviders.has("openai") && !process.env.OPENAI_API_KEY || requiredProviders.has("anthropic") && !process.env.ANTHROPIC_API_KEY) { json(response, 422, { error: "Configure the required provider API keys in the runner environment" }); return; }
+    const missing = [...requiredProviders].filter((provider) => provider === "openai" ? !process.env.OPENAI_API_KEY : provider === "anthropic" ? !process.env.ANTHROPIC_API_KEY : !(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY));
+    if (missing.length) { json(response, 422, { error: `Configure ${missing.join(", ")} in Settings or the runner environment` }); return; }
     void execute(company, mission); json(response, 202, { accepted: true, missionId: mission.id }); return;
   }
   const action = url.pathname.match(/^\/v1\/missions\/([^/]+)\/(approve|reject|cancel)$/);
@@ -157,5 +148,5 @@ server.listen(PORT, HOST, () => {
   console.log(`\nAI Office Runner 1.1.0`);
   console.log(`Listening at http://${HOST}:${PORT}`);
   console.log(`Pairing code: ${pairingCode}`);
-  console.log(`Providers: OpenAI ${process.env.OPENAI_API_KEY ? "ready" : "missing"}, Anthropic ${process.env.ANTHROPIC_API_KEY ? "ready" : "missing"}\n`);
+  console.log(`Providers: Gemini ${process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY ? "ready" : "missing"}, OpenAI ${process.env.OPENAI_API_KEY ? "ready" : "missing"}, Anthropic ${process.env.ANTHROPIC_API_KEY ? "ready" : "missing"}\n`);
 });
