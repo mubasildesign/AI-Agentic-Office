@@ -1,6 +1,6 @@
 "use client";
 
-import { CaretDown, Check, Microphone, PaperPlaneRight, Plus, UsersThree, X } from "@phosphor-icons/react";
+import { CaretDown, Check, Microphone, PaperPlaneRight, PencilSimple, Plus, UsersThree, X } from "@phosphor-icons/react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -9,7 +9,7 @@ import { groupTitle, groupTurns, recentTurns, threadTitle, type ChatMessage, typ
 import { listGroups, listThreads, saveChat } from "@/lib/db";
 import { loadKeys } from "@/lib/provider-keys";
 import { useStudio } from "@/lib/studio-store";
-import type { AgentSpec } from "@/lib/studio-types";
+import type { AgentSpec, SkillSpec } from "@/lib/studio-types";
 
 const emptyMessages: ChatMessage[] = [];
 const emptyChats: ChatThread[] = [];
@@ -56,6 +56,34 @@ function tokenLabel(count: number) {
   return `${(count / 1000).toFixed(count < 10000 ? 1 : 0)}k tokens`;
 }
 
+function HistoryRow({ chat, active, editing, draft, onOpen, onDraft, onStart, onCommit, onCancel }: { chat: ChatThread; active: boolean; editing: boolean; draft: string; onOpen: () => void; onDraft: (value: string) => void; onStart: () => void; onCommit: () => void; onCancel: () => void }) {
+  return (
+    <div className={`chat-history${active ? " active" : ""}`} role={editing ? undefined : "button"} tabIndex={editing ? undefined : 0} onClick={editing ? undefined : onOpen} onKeyDown={(event) => { if (!editing && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onOpen(); } }}>
+      {editing ? (
+        <input
+          aria-label="Chat name"
+          value={draft}
+          autoFocus
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => onDraft(event.target.value)}
+          onBlur={(event) => { if (event.currentTarget.dataset.skip === "1") return; onCommit(); }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+            if (event.key === "Escape") { event.preventDefault(); event.currentTarget.dataset.skip = "1"; onCancel(); }
+          }}
+        />
+      ) : (
+        <>
+          <strong onDoubleClick={(event) => { event.stopPropagation(); onStart(); }}>{chat.title}</strong>
+          <small>{when(chat.updatedAt)}</small>
+          <button className="icon-button chat-rename" type="button" aria-label={`Rename ${chat.title}`} onClick={(event) => { event.stopPropagation(); onStart(); }}><PencilSimple /></button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ChatView() {
   const { state, dispatch } = useStudio();
   const agents = state.company.agents;
@@ -78,6 +106,10 @@ export function ChatView() {
   const [pendingAgent, setPendingAgent] = useState("");
   const [groupOpen, setGroupOpen] = useState(false);
   const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const [editMode, setEditMode] = useState<null | "instructions" | "skill" | "file">(null);
+  const [savedNote, setSavedNote] = useState("");
   const chosen = useRef<Record<string, string | null>>({});
   const recognition = useRef<SpeechSession | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -196,6 +228,21 @@ export function ChatView() {
     void saveChat(thread).catch(() => undefined);
   }
 
+  function beginRename(chat: ChatThread) {
+    setEditingId(chat.id);
+    setNameDraft(chat.title);
+  }
+
+  function commitRename(chat: ChatThread) {
+    const title = nameDraft.trim().replace(/\s+/g, " ").slice(0, 60);
+    setEditingId(null);
+    if (!title || title === chat.title) return;
+    const saved = { ...chat, title, renamed: true };
+    if ((chat.agentIds?.length ?? 0) > 1) setGroups((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    else setCatalog((current) => ({ ...current, [agentKey]: (current[agentKey] ?? []).map((item) => (item.id === saved.id ? saved : item)) }));
+    void saveChat(saved).catch(() => undefined);
+  }
+
   async function addFiles(list: FileList | null) {
     if (!list?.length) return;
     const next = [...files];
@@ -243,7 +290,48 @@ export function ChatView() {
     setListening(true);
   }
 
+  function applyAgentUpdate() {
+    if (!agent) return;
+    const text = draft.trim();
+    if (editMode === "skill") {
+      if (!text) return;
+      const existing = state.company.skills.find((skill) => skill.name.toLowerCase() === text.toLowerCase());
+      if (existing && agent.skillIds.includes(existing.id)) {
+        setSavedNote(`${existing.name} is already on this agent.`);
+        setDraft("");
+        return;
+      }
+      const slug = `skill-${text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "custom"}`;
+      const id = existing?.id ?? (state.company.skills.some((skill) => skill.id === slug) ? `${slug}-${crypto.randomUUID().slice(0, 4)}` : slug);
+      const skill: SkillSpec = existing ?? {
+        id,
+        name: text,
+        description: text,
+        trigger: `Use when the work needs ${text.toLowerCase()}.`,
+        inputs: ["What the person just asked"],
+        workflow: [`Use ${text} as part of how you think, and say it in your own words.`],
+        outputs: ["A direct answer"],
+        boundaries: ["Do not invent evidence"],
+      };
+      const skills = existing ? state.company.skills : [...state.company.skills, skill];
+      const skillIds = agent.skillIds.includes(skill.id) ? agent.skillIds : [...agent.skillIds, skill.id];
+      dispatch({ type: "company.update", patch: { skills, agents: state.company.agents.map((item) => (item.id === agent.id ? { ...item, skillIds } : item)) } });
+      setSavedNote(`Added ${skill.name}. This agent uses it everywhere.`);
+    } else {
+      const block = [text, ...files.map((file) => `Reference: ${file.name}\n${file.text}`)].filter(Boolean).join("\n\n");
+      if (!block) return;
+      dispatch({ type: "agent.update", id: agent.id, patch: { instructions: `${agent.instructions}\n\n${block}`.trim() } });
+      setSavedNote(editMode === "file" ? "Added that file to this agent. It follows them everywhere." : "Instructions updated. This agent follows them everywhere.");
+    }
+    setDraft("");
+    setFiles([]);
+  }
+
   async function send() {
+    if (editMode && !isGroup) {
+      applyAgentUpdate();
+      return;
+    }
     const spoken = draft.trim();
     const attached = files.map((file) => `Document: ${file.name}\n${file.text}`).join("\n\n");
     const content = [spoken, attached].filter(Boolean).join("\n\n");
@@ -258,7 +346,8 @@ export function ChatView() {
       companyId,
       agentId: isGroup ? `group:${id}` : agent!.id,
       agentIds: isGroup ? speakers.map((item) => item.id) : undefined,
-      title: isGroup ? (open?.title || groupTitle(speakers.map((item) => item.title))) : threadTitle(next),
+      title: open?.renamed ? open.title : threadTitle(next),
+      renamed: open?.renamed,
       messages: next,
       updatedAt: userMessage.createdAt,
       needsKey: false,
@@ -351,10 +440,7 @@ export function ChatView() {
           </div>
           <div className="chat-list-items">
             {chats.map((chat) => (
-              <button key={chat.id} type="button" className={chat.id === open?.id ? "active" : ""} onClick={() => choose(chat.id)}>
-                <strong>{chat.title}</strong>
-                <small>{when(chat.updatedAt)}</small>
-              </button>
+              <HistoryRow key={chat.id} chat={chat} active={!group && chat.id === open?.id} editing={editingId === chat.id} draft={nameDraft} onOpen={() => choose(chat.id)} onDraft={setNameDraft} onStart={() => beginRename(chat)} onCommit={() => commitRename(chat)} onCancel={() => setEditingId(null)} />
             ))}
             {ready && chats.length === 0 && <p className="chat-list-empty">No chats yet</p>}
           </div>
@@ -366,10 +452,7 @@ export function ChatView() {
           </div>
           <div className="chat-list-items">
             {groups.map((chat) => (
-              <button key={chat.id} type="button" className={chat.id === group?.id ? "active" : ""} onClick={() => setGroupId(chat.id)}>
-                <strong>{chat.title}</strong>
-                <small>{when(chat.updatedAt)}</small>
-              </button>
+              <HistoryRow key={chat.id} chat={chat} active={chat.id === group?.id} editing={editingId === chat.id} draft={nameDraft} onOpen={() => setGroupId(chat.id)} onDraft={setNameDraft} onStart={() => beginRename(chat)} onCommit={() => commitRename(chat)} onCancel={() => setEditingId(null)} />
             ))}
             {groups.length === 0 && <p className="chat-list-empty">No groups yet</p>}
           </div>
@@ -422,7 +505,17 @@ export function ChatView() {
               <button type="button" onClick={() => dispatch({ type: "section", section: "settings" })}>Open Settings</button>
             </p>
           )}
-          <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+          {savedNote && <p className="chat-saved" role="status">{savedNote}</p>}
+          <form className={`chat-composer${editMode ? " editing" : ""}`} onSubmit={(event) => { event.preventDefault(); void send(); }}>
+            {editMode && (
+              <div className="chat-edit-modes">
+                {(["instructions", "skill", "file"] as const).map((mode) => (
+                  <button key={mode} type="button" className={editMode === mode ? "on" : ""} aria-pressed={editMode === mode} onClick={() => setEditMode(mode)}>
+                    {mode === "instructions" ? "Instructions" : mode === "skill" ? "Skill" : "File"}
+                  </button>
+                ))}
+              </div>
+            )}
             {files.length > 0 && (
               <div className="chat-files">
                 {files.map((file) => (
@@ -431,8 +524,8 @@ export function ChatView() {
               </div>
             )}
             <textarea
-              aria-label={isGroup ? "Message the group" : `Message ${agent.title}`}
-              placeholder={isGroup ? "Message the group" : `Message ${agent.title}`}
+              aria-label={editMode === "skill" ? "Skill name" : editMode ? "Agent update" : isGroup ? "Message the group" : `Message ${agent.title}`}
+              placeholder={editMode === "instructions" ? "Add an instruction this agent should follow" : editMode === "skill" ? "Name a skill to add" : editMode === "file" ? "Add a note, or attach a file this agent should keep" : isGroup ? "Message the group" : `Message ${agent.title}`}
               value={draft}
               rows={1}
               disabled={!ready || pending}
@@ -440,7 +533,8 @@ export function ChatView() {
               onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }}
             />
             <div className="chat-composer-bar">
-              <button className="icon-button" type="button" aria-label="Upload document" disabled={!ready || pending} onClick={() => fileRef.current?.click()}><Plus /></button>
+              {!isGroup && <button className={`icon-button${editMode ? " on" : ""}`} type="button" aria-pressed={Boolean(editMode)} aria-label={editMode ? "Stop updating the agent" : "Update agent"} data-tip="Update agent" disabled={!ready || pending} onClick={() => { setEditMode(editMode ? null : "instructions"); setSavedNote(""); }}><PencilSimple /></button>}
+              <button className="icon-button" type="button" aria-label={editMode === "file" ? "Attach a file to this agent" : "Upload document"} disabled={!ready || pending || editMode === "skill"} onClick={() => fileRef.current?.click()}><Plus /></button>
               <input ref={fileRef} type="file" hidden accept=".txt,.md,.csv,.json,.html,text/plain" multiple onChange={(event) => void addFiles(event.target.files)} />
               {!isGroup && (
                 <select aria-label="Model" value={model} disabled={!ready || pending} onChange={(event) => setPicked({ key: scope, model: event.target.value })}>
@@ -449,7 +543,7 @@ export function ChatView() {
               )}
               <span className="chat-tokens">{tokenLabel(open?.tokens ?? 0)}</span>
               <button className={`icon-button${listening ? " live" : ""}`} type="button" aria-label={listening ? "Stop dictation" : "Dictate"} aria-pressed={listening} disabled={!ready || pending} onClick={toggleMic}><Microphone /></button>
-              <button className="button primary" type="submit" disabled={!ready || pending || (!draft.trim() && files.length === 0)} aria-label="Send"><PaperPlaneRight /></button>
+              <button className="button primary" type="submit" disabled={!ready || pending || (editMode === "skill" ? !draft.trim() : !draft.trim() && files.length === 0)} aria-label={editMode ? "Update agent" : "Send"}><PaperPlaneRight /></button>
             </div>
           </form>
         </div>
