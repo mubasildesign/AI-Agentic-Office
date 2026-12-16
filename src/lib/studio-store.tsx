@@ -41,7 +41,7 @@ export type Action =
   | { type: "tool.update"; id: string; patch: Partial<ToolProfile> }
   | { type: "deployment.update"; deployment: DeploymentProfile }
   | { type: "mission.add"; mission: MissionSpec }
-  | { type: "mission.assign"; id: string; assigneeType: MissionSpec["assigneeType"]; assigneeId: string }
+  | { type: "mission.assign"; id: string; assigneeType: MissionSpec["assigneeType"]; assigneeId: string; assigneeIds?: string[] }
   | { type: "mission.status"; id: string; status: MissionSpec["status"] }
   | { type: "mission.remove"; id: string }
   | { type: "trace.add"; event: TraceEvent }
@@ -139,7 +139,7 @@ export function reducer(state: StudioState, action: Action): StudioState {
       return commit(state, { ...state.company, deployments });
     }
     case "mission.add": return commit(state, { ...state.company, missions: [action.mission, ...state.company.missions] }, { kind: "mission", id: action.mission.id });
-    case "mission.assign": return commit(state, setMission(state.company, action.id, { assigneeType: action.assigneeType, assigneeId: action.assigneeId }));
+    case "mission.assign": return commit(state, setMission(state.company, action.id, { assigneeType: action.assigneeType, assigneeId: action.assigneeId, assigneeIds: action.assigneeType === "agent" ? action.assigneeIds?.length ? action.assigneeIds : [action.assigneeId] : [] }));
     case "mission.status": return { ...state, company: setMission(state.company, action.id, { status: action.status }) };
     case "mission.remove": return commit(state, { ...state.company, missions: state.company.missions.filter((mission) => mission.id !== action.id) }, null);
     case "trace.add": return applyTrace(state, action.event);

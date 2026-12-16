@@ -64,6 +64,7 @@ export const missionSchema = z.object({
   objective: z.string(),
   assigneeType: z.enum(["agent", "team"]),
   assigneeId: z.string(),
+  assigneeIds: z.array(z.string()).default([]),
   context: z.string(),
   artifacts: stringList,
   budget: z.object({ maxTokens: z.number().int().positive(), maxCostUsd: z.number().optional() }),
@@ -107,7 +108,14 @@ export function migrateCompany(raw: unknown): CompanySpec {
     return next as unknown as AgentSpec;
   });
   const teams = ((input.teams as Loose[] | undefined) ?? []).map((team) => newTeam({ ...(team as unknown as TeamSpec) }));
-  const candidate = { ...input, schemaVersion: "1.1", agents, teams, missions: input.missions ?? [], deployments: input.deployments ?? [], skills: input.skills ?? [], tools: input.tools ?? [] };
+  const missions = ((input.missions as Loose[] | undefined) ?? []).map((mission) => {
+    const assigneeType = mission.assigneeType === "team" ? "team" : "agent";
+    const listed = Array.isArray(mission.assigneeIds) ? mission.assigneeIds.filter((id) => typeof id === "string" && id) : [];
+    const assigneeId = typeof mission.assigneeId === "string" ? mission.assigneeId : "";
+    const assigneeIds = assigneeType === "agent" ? (listed.length ? listed : assigneeId ? [assigneeId] : []) : [];
+    return { ...mission, assigneeType, assigneeId: assigneeType === "agent" ? assigneeIds[0] ?? assigneeId : assigneeId, assigneeIds };
+  });
+  const candidate = { ...input, schemaVersion: "1.1", agents, teams, missions, deployments: input.deployments ?? [], skills: input.skills ?? [], tools: input.tools ?? [] };
   return companySchema.parse(candidate) as CompanySpec;
 }
 

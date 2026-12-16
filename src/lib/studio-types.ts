@@ -100,6 +100,8 @@ export interface MissionSpec {
   objective: string;
   assigneeType: "agent" | "team";
   assigneeId: string;
+  /** Every selected agent. The first is the lead. Empty when a team is assigned. */
+  assigneeIds?: string[];
   context: string;
   artifacts: string[];
   budget: { maxTokens: number; maxCostUsd?: number };
@@ -140,6 +142,20 @@ export interface CompatibilityReport {
   supported: string[];
   degraded: string[];
   unsupported: string[];
+}
+
+export function assignedAgentIds(mission: MissionSpec) {
+  if (mission.assigneeType === "team") return [];
+  const ids = (mission.assigneeIds ?? []).filter(Boolean);
+  return ids.length ? ids : mission.assigneeId ? [mission.assigneeId] : [];
+}
+
+export function missionAssigneeLabel(company: CompanySpec, mission: MissionSpec) {
+  if (mission.assigneeType === "team") return company.teams.find((team) => team.id === mission.assigneeId)?.name ?? "Unassigned";
+  const names = assignedAgentIds(mission).map((id) => company.agents.find((agent) => agent.id === id)?.title).filter((name): name is string => Boolean(name));
+  if (!names.length) return "Unassigned";
+  if (names.length <= 2) return names.join(", ");
+  return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
 }
 
 export interface CompanySpec {
