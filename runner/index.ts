@@ -70,7 +70,8 @@ async function execute(company: CompanySpec, mission: MissionSpec) {
     emit({ missionId: mission.id, type: "agent.message", agentId: lead.id, message: "Delegation plan created", payload: { content: plan.text, tokens: plan.tokens } });
     checkpoint();
 
-    const members = team ? team.memberAgentIds.map((id) => company.agents.find((agent) => agent.id === id)).filter(Boolean) as AgentSpec[] : [];
+    const picked = (mission.assigneeIds?.length ? mission.assigneeIds : mission.assigneeType === "agent" && mission.assigneeId ? [mission.assigneeId] : []).map((id) => company.agents.find((agent) => agent.id === id)).filter((agent): agent is AgentSpec => Boolean(agent));
+    const members = team ? team.memberAgentIds.map((id) => company.agents.find((agent) => agent.id === id)).filter((agent): agent is AgentSpec => Boolean(agent)) : picked.filter((agent) => agent.id !== lead.id);
     const selectedMembers = members.slice(0, 5);
     const sharedContext = team?.sharedContext.length ? `\n\nShared team context: ${team.sharedContext.join("; ")}` : "";
     const outputs: Array<{ agent: AgentSpec; content: string }> = [];
@@ -121,8 +122,8 @@ const server = createServer(async (request, response) => {
   }
   if (request.method === "POST" && url.pathname === "/v1/missions") {
     const { company, mission } = await body(request) as { company: CompanySpec; mission: MissionSpec };
-    const missionTeam = company.teams.find((team) => team.id === mission.assigneeId);
-    const participants = missionTeam ? [missionTeam.leadAgentId, ...missionTeam.memberAgentIds.slice(0, 5)] : [mission.assigneeId];
+    const missionTeam = mission.assigneeType === "team" ? company.teams.find((team) => team.id === mission.assigneeId) : null;
+    const participants = missionTeam ? [missionTeam.leadAgentId, ...missionTeam.memberAgentIds.slice(0, 5)] : (mission.assigneeIds?.length ? mission.assigneeIds : [mission.assigneeId]);
     const requiredProviders = new Set(company.agents.filter((agent) => participants.includes(agent.id)).map((agent) => agent.model.provider));
     const missing = [...requiredProviders].filter((provider) => provider === "openai" ? !process.env.OPENAI_API_KEY : provider === "anthropic" ? !process.env.ANTHROPIC_API_KEY : !(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY));
     if (missing.length) { json(response, 422, { error: `Configure ${missing.join(", ")} in Settings or the runner environment` }); return; }
