@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie";
+import { threadTitle, type ChatThread } from "./agent-chat";
 import { migrateCompany } from "./schema";
 import type { CompanySpec } from "./studio-types";
 
@@ -8,10 +9,20 @@ interface MetaRow { key: string; value: string }
 class StudioDatabase extends Dexie {
   companies!: Table<CompanyRow, string>;
   meta!: Table<MetaRow, string>;
+  threads!: Table<ChatThread, string>;
 
   constructor() {
     super("ai-office-studio-v2");
     this.version(1).stores({ companies: "id, updatedAt", meta: "key" });
+    this.version(2).stores({ companies: "id, updatedAt", meta: "key", threads: "id, companyId, agentId" });
+    this.version(3).stores({ companies: "id, updatedAt", meta: "key", threads: "id, companyId, agentId, updatedAt, [companyId+agentId]" }).upgrade(async (tx) => {
+      await tx.table("threads").toCollection().modify((row: ChatThread) => {
+        const messages = row.messages ?? [];
+        row.title = threadTitle(messages);
+        row.updatedAt = messages.at(-1)?.createdAt ?? new Date().toISOString();
+        row.needsKey = false;
+      });
+    });
   }
 }
 
@@ -78,5 +89,22 @@ export async function switchCompany(id: string) {
 }
 
 export async function deleteCompany(id: string) {
-  await db().companies.delete(id);
+  await db().transaction("rw", db().companies, db().threads, async () => {
+    await db().companies.delete(id);
+    await db().threads.where("companyId").equals(id).delete();
+  });
+}
+
+export async function listGroups(companyId: string): Promise<ChatThread[]> {
+  const rows = await db().threads.where("companyId").equals(companyId).toArray();
+  return rows.filter((row) => (row.agentIds?.length ?? 0) > 1).sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+}
+
+export async function listThreads(companyId: string, agentId: string): Promise<ChatThread[]> {
+  const rows = await db().threads.where("[companyId+agentId]").equals([companyId, agentId]).toArray();
+  return rows.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+}
+
+export async function saveChat(thread: ChatThread) {
+  await db().threads.put(thread);
 }

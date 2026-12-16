@@ -5,7 +5,7 @@ import { loadActiveCompany, saveCompany } from "./db";
 import type { AgentSpec, AgentState, CompanySpec, DeploymentProfile, MissionSpec, TeamSpec, ToolProfile, TraceEvent } from "./studio-types";
 
 export type Selection = { kind: "agent" | "team" | "mission"; id: string } | null;
-export type Section = "overview" | "agents" | "teams" | "missions" | "tools" | "deployments" | "activity" | "settings";
+export type Section = "overview" | "agents" | "teams" | "missions" | "chat" | "tools" | "deployments" | "activity" | "settings";
 export type View = "operations" | "office";
 
 type Snapshot = { company: CompanySpec; selection: Selection };
@@ -19,6 +19,7 @@ export interface StudioState extends Snapshot {
   traces: TraceEvent[];
   /** Agents currently seated in the office team room, in seating order. */
   meeting: string[];
+  chatAgentId: string | null;
   notice?: string;
 }
 
@@ -31,6 +32,7 @@ export type Action =
   | { type: "select"; selection: Selection }
   | { type: "view"; view: View }
   | { type: "section"; section: Section }
+  | { type: "chat.open"; agentId: string }
   | { type: "agent.add"; agent: AgentSpec }
   | { type: "agent.update"; id: string; patch: Partial<AgentSpec> }
   | { type: "agent.remove"; id: string }
@@ -53,7 +55,7 @@ export type Action =
 
 const emptyCompany: CompanySpec = { schemaVersion: "1.1", id: "", name: "", description: "", version: "0.0.0", agents: [], skills: [], teams: [], tools: [], missions: [], deployments: [], updatedAt: "" };
 
-const initial: StudioState = { company: emptyCompany, selection: null, view: "operations", section: "overview", past: [], future: [], ready: false, traces: [], meeting: [] };
+const initial: StudioState = { company: emptyCompany, selection: null, view: "operations", section: "overview", past: [], future: [], ready: false, traces: [], meeting: [], chatAgentId: null };
 
 function snap(state: StudioState): Snapshot {
   return { company: state.company, selection: state.selection };
@@ -118,6 +120,7 @@ export function reducer(state: StudioState, action: Action): StudioState {
     case "select": return { ...state, selection: action.selection };
     case "view": return { ...state, view: action.view };
     case "section": return { ...state, section: action.section, view: "operations" };
+    case "chat.open": return { ...state, section: "chat", view: "operations", selection: null, chatAgentId: action.agentId };
     case "agent.add": return commit(state, { ...state.company, agents: [...state.company.agents, action.agent] }, { kind: "agent", id: action.agent.id });
     case "agent.update": return commit(state, withAgents(state.company, (agent) => (agent.id === action.id ? { ...agent, ...action.patch } : agent)));
     case "agent.remove": return {
