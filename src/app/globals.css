@@ -176,7 +176,7 @@ svg { flex: none; }
   .nav-collapsed .sidebar { align-items: center; }
   .nav-collapsed .sidebar nav, .nav-collapsed .nav-group { align-items: center; width: 100%; }
   .nav-collapsed .sidebar nav button, .nav-collapsed .nav-toggle, .nav-collapsed .nav-new { width: 36px; height: 36px; justify-content: center; padding: 0; border-radius: 8px; }
-  .nav-collapsed .sidebar nav button.active { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .nav-collapsed .sidebar nav button.active { background: var(--surface-3); color: var(--ink); box-shadow: none; }
   .nav-collapsed .nav-group + .nav-group { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
   .nav-collapsed .nav-toggle svg { transform: scaleX(-1); }
   .nav-collapsed .sidebar [data-tip] { position: relative; }
